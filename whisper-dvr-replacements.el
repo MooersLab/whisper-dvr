@@ -5,7 +5,7 @@
 ;; URL: https://github.com/MooersLab/whisper-dvr
 ;; Keywords: multimedia, convenience, wp
 ;; Package-Requires: ((emacs "27.1"))
-;; Version: 0.8.2
+;; Version: 0.9.0
 
 ;;; Commentary:
 ;; This library applies a table of text replacements to prose.  The
@@ -164,9 +164,10 @@ The record holds the raw text and every replacement made."
   :group 'whisper-dvr-replacements)
 
 (defcustom whisper-dvr-replacements-before-llm-commands t
-  "If non-nil, the LLM region and file commands apply replacements first.
-This covers `whisper-dvr-llm-process-region' and
-`whisper-dvr-llm-process-file'."
+  "If non-nil, the LLM file command applies replacements first.
+This covers `whisper-dvr-llm-process-file'.  Since version 0.9.0
+`whisper-dvr-llm-process-region' leaves the prose untouched and never
+applies the replacements."
   :type 'boolean
   :group 'whisper-dvr-replacements)
 

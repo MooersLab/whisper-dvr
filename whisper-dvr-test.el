@@ -773,6 +773,9 @@ Also check that AppleDouble files and a space in the path cause no harm."
          (whisper-dvr-llm-api-key nil)
          (whisper-dvr-llm-skill-name "transcript-parser")
          (whisper-dvr-llm-skill-file "/nonexistent/SKILL.md")
+         (whisper-dvr-llm-region-skill-name "latex-parse-only")
+         (whisper-dvr-llm-region-skill-file "/nonexistent/SKILL.md")
+         (whisper-dvr-llm-region-verify t)
          (whisper-dvr-llm-claude-program "claude")
          (whisper-dvr-llm-claude-args '("--output-format" "text"))
          (whisper-dvr-llm-claude-embed-skill nil)
@@ -1092,7 +1095,9 @@ Also check that AppleDouble files and a space in the path cause no harm."
   (whisper-dvr-test--with-llm-defaults
     (let ((whisper-dvr-llm-backend 'command)
           (whisper-dvr-llm-command
-           '("sh" "-c" "sed -n '/<transcript>/,/<\\/transcript>/p' | sed '1d;$d' | tr a-z A-Z")))
+           '("sh" "-c" "sed -n '/<transcript>/,/<\\/transcript>/p' | sed '1d;$d' | tr a-z A-Z"))
+          ;; Upper-casing changes the prose, so the word check is off here.
+          (whisper-dvr-llm-region-verify nil))
       (with-temp-buffer
         (insert "Intro.\nhello world\nOutro.")
         (whisper-dvr-llm-process-region 8 19)
@@ -1201,13 +1206,15 @@ Also check that AppleDouble files and a space in the path cause no harm."
         (progn
           (set-file-modes script #o755)
           (whisper-dvr-test--with-llm-defaults
-            (let ((whisper-dvr-llm-claude-program script))
+            (let ((whisper-dvr-llm-claude-program script)
+                  ;; The stand-in echoes its prompt, which is not prose.
+                  (whisper-dvr-llm-region-verify nil))
               (with-temp-buffer
                 (insert "raw transcript")
                 (whisper-dvr-llm-process-region (point-min) (point-max))
                 (whisper-dvr-test--wait-for-jobs)
                 (should (string-prefix-p "\\subsubsection{Topic}" (buffer-string)))
-                (should (string-match-p "transcript-parser skill" (buffer-string)))
+                (should (string-match-p "latex-parse-only skill" (buffer-string)))
                 (should-not (string-match-p "```" (buffer-string)))))))
       (delete-file script))))
 
@@ -1659,6 +1666,158 @@ the insert hook in the current buffer."
                (lambda (&rest _) "after-transcription")))
       (whisper-dvr-toggle-auto-delete '(4))
       (should (eq whisper-dvr-auto-delete-audio 'after-transcription)))))
+
+;;; Parse-only region command
+
+(defconst whisper-dvr-test--parse-only-echo
+  '("sh" "-c" "printf '\\\\subsubsection{Topic}\\n\\\\index{buffer}\\n\\n'; sed -n '/<transcript>/,/<\\/transcript>/p' | sed '1d;$d'")
+  "Command backend that adds a heading and returns the transcript unchanged.")
+
+(ert-deftest whisper-dvr-test-llm-parse-only-check-accepts-structure ()
+  "Test that headings, index lines, line breaks, and a TODO list pass."
+  (should-not
+   (whisper-dvr-llm-parse-only-check
+    "okay so the buffer didn't work um. I gotta email Bob about SSRL"
+    (concat "\\subsubsection{Buffer}\n\\index{buffer}\n\n"
+            "okay so the buffer didn't work um.\n\n"
+            "\\subsubsection*{Beamtime}\n  \\index{SSRL}\n\n"
+            "I gotta email Bob about SSRL\n\n"
+            "\\begin{itemize}[label=\\unchecked]\n"
+            "\\item email Bob about SSRL\n"
+            "\\end{itemize}\n"))))
+
+(ert-deftest whisper-dvr-test-llm-parse-only-check-escapes ()
+  "Test that escaping LaTeX special characters is allowed."
+  (should-not (whisper-dvr-llm-parse-only-check
+               "about 50% of R&D_x costs $5 #1"
+               "\\subsubsection{Cost}\nabout 50\\% of R\\&D\\_x costs \\$5 \\#1")))
+
+(ert-deftest whisper-dvr-test-llm-parse-only-check-rejects-edits ()
+  "Test that a corrected word, an expanded contraction, or a deletion fails."
+  (let ((raw "the buffer didn't work um I think"))
+    (let ((msg (whisper-dvr-llm-parse-only-check
+                raw "\\subsubsection{T}\nthe buffer did not work um I think")))
+      (should (stringp msg))
+      (should (string-match-p "word 3 of 7" msg))
+      (should (string-match-p "didn't" msg)))
+    ;; A filler word was dropped.
+    (should (whisper-dvr-llm-parse-only-check
+             raw "\\subsubsection{T}\nthe buffer didn't work I think"))
+    ;; Capitalization was fixed.
+    (should (whisper-dvr-llm-parse-only-check
+             raw "\\subsubsection{T}\nThe buffer didn't work um I think"))
+    ;; Punctuation was added.
+    (should (whisper-dvr-llm-parse-only-check
+             raw "\\subsubsection{T}\nthe buffer didn't work, um I think"))))
+
+(ert-deftest whisper-dvr-test-llm-parse-only-check-rejects-additions ()
+  "Test that an invented sentence or a truncated result fails."
+  (let ((raw "we need new screens."))
+    (should (string-match-p
+             "end of text"
+             (whisper-dvr-llm-parse-only-check
+              raw "\\subsubsection{T}\nwe need new screens.\nThe pH was also off.")))
+    (should (string-match-p
+             "end of text"
+             (whisper-dvr-llm-parse-only-check raw "\\subsubsection{T}\nwe need")))
+    ;; An index line written inside a prose line is prose, not structure.
+    (should (whisper-dvr-llm-parse-only-check
+             raw "we need \\index{screens} new screens."))))
+
+(ert-deftest whisper-dvr-test-llm-process-region-uses-parse-only-skill ()
+  "Test that the region command asks for latex-parse-only without the note."
+  (whisper-dvr-test--with-llm-defaults
+    (let ((whisper-dvr-replacements-enabled t)
+          (whisper-dvr-replacements-file "/some/replacements.csv")
+          (seen-prompt nil)
+          (seen-instructions nil)
+          (seen-check nil))
+      (cl-letf (((symbol-function 'whisper-dvr--llm-process-region-async)
+                 (lambda (_buf _beg _end &optional _on-success check)
+                   (setq seen-prompt (whisper-dvr--llm-claude-prompt)
+                         seen-instructions (whisper-dvr--llm-instructions)
+                         seen-check check))))
+        (with-temp-buffer
+          (insert "raw text")
+          (whisper-dvr-llm-process-region (point-min) (point-max))))
+      (should (string-match-p "latex-parse-only skill" seen-prompt))
+      (should-not (string-match-p "transcript-parser" seen-prompt))
+      (should-not (string-match-p "text replacements" seen-prompt))
+      ;; The skill file is missing, so the parse-only fallback is sent.
+      (should (string-match-p "without editing it" seen-instructions))
+      (should (eq seen-check #'whisper-dvr-llm-parse-only-check))
+      ;; The bindings end with the command.
+      (should (equal whisper-dvr-llm-skill-name "transcript-parser")))))
+
+(ert-deftest whisper-dvr-test-llm-process-region-skips-replacements ()
+  "Test that the region command leaves contractions and misheard words alone."
+  (skip-unless (executable-find "sh"))
+  (whisper-dvr-test--with-llm-defaults
+    (let ((whisper-dvr-llm-backend 'command)
+          (whisper-dvr-llm-command whisper-dvr-test--parse-only-echo)
+          (whisper-dvr-replacements-enabled t)
+          (whisper-dvr-replacements-before-llm-commands t)
+          (whisper-dvr-replacements-file
+           (expand-file-name "skills/voice-in-replacements/tests/fixture-replacements.csv"))
+          (whisper-dvr-replacements-extra-files nil)
+          (whisper-dvr-replacements-deny-file nil)
+          (whisper-dvr-replacements-log nil)
+          (whisper-dvr-replacements--cache nil))
+      (cl-letf (((symbol-function 'whisper-dvr-replacements-prepare-region-for-llm)
+                 (lambda (&rest _) (error "Replacements must not run"))))
+        (with-temp-buffer
+          (insert "I can't find the buffer")
+          (whisper-dvr-llm-process-region (point-min) (point-max))
+          (whisper-dvr-test--wait-for-jobs)
+          (should (equal (buffer-string)
+                         "\\subsubsection{Topic}\n\\index{buffer}\n\nI can't find the buffer")))))))
+
+(ert-deftest whisper-dvr-test-llm-process-region-rejects-rewrite ()
+  "Test that a rewritten result is set aside and the raw text is kept."
+  (skip-unless (executable-find "sh"))
+  (whisper-dvr-test--with-llm-defaults
+    (let ((whisper-dvr-llm-backend 'command)
+          (whisper-dvr-llm-command
+           '("sh" "-c" "cat >/dev/null; printf '\\\\subsubsection{T}\\nI cannot find the buffer.\\n'"))
+          (whisper-dvr-llm-output-buffer-name "*whisper-dvr-llm-test*")
+          (delivered nil))
+      (unwind-protect
+          (let ((whisper-dvr-llm-after-process-hook
+                 (list (lambda (_b _e) (setq delivered (buffer-name))))))
+            (with-temp-buffer
+              (insert "I can't find the buffer")
+              (whisper-dvr-llm-process-region (point-min) (point-max))
+              (whisper-dvr-test--wait-for-jobs)
+              (should (equal (buffer-string) "I can't find the buffer")))
+            (should (equal delivered "*whisper-dvr-llm-test*"))
+            (should (string-match-p "I cannot find"
+                                    (with-current-buffer "*whisper-dvr-llm-test*"
+                                      (buffer-string)))))
+        (when (get-buffer "*whisper-dvr-llm-test*")
+          (kill-buffer "*whisper-dvr-llm-test*"))))))
+
+(ert-deftest whisper-dvr-test-llm-process-region-verify-off ()
+  "Test that turning the check off lets a rewritten result replace the text."
+  (skip-unless (executable-find "sh"))
+  (whisper-dvr-test--with-llm-defaults
+    (let ((whisper-dvr-llm-backend 'command)
+          (whisper-dvr-llm-command
+           '("sh" "-c" "cat >/dev/null; printf 'I cannot find the buffer.'"))
+          (whisper-dvr-llm-region-verify nil))
+      (with-temp-buffer
+        (insert "I can't find the buffer")
+        (whisper-dvr-llm-process-region (point-min) (point-max))
+        (whisper-dvr-test--wait-for-jobs)
+        (should (equal (buffer-string) "I cannot find the buffer."))))))
+
+(ert-deftest whisper-dvr-test-llm-region-defaults ()
+  "Test the shipped defaults of the region command options."
+  (should (equal (eval (car (get 'whisper-dvr-llm-region-skill-name 'standard-value)))
+                 "latex-parse-only"))
+  (should (eq (eval (car (get 'whisper-dvr-llm-region-verify 'standard-value))) t))
+  (should (string-match-p "latex-parse-only/SKILL.md"
+                          (eval (car (get 'whisper-dvr-llm-region-skill-file
+                                          'standard-value))))))
 
 (provide 'whisper-dvr-test)
 ;;; whisper-dvr-test.el ends here

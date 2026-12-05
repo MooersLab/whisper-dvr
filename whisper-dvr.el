@@ -5,7 +5,7 @@
 ;; URL: https://github.com/MooersLab/whisper-dvr
 ;; Keywords: multimedia, convenience
 ;; Package-Requires: ((emacs "27.1") (whisper "0.1"))
-;; Version: 0.8.2
+;; Version: 0.9.0
 
 ;;; Commentary:
 ;; This package provides functions to list, transcribe, and manage MP3 files
@@ -44,6 +44,15 @@
 ;; Version 0.8.2 adds --strict-mcp-config to the default arguments, so
 ;; a Claude Code job loads no MCP servers.  A server with a tool schema
 ;; that the API rejects can then no longer make the whole job fail.
+;;
+;; Version 0.9.0 points `whisper-dvr-llm-process-region' at the
+;; latex-parse-only skill.  The skill adds \subsubsection headings,
+;; \index keys, and a TODO list but leaves every word of the prose as
+;; spoken.  The command no longer runs the text replacements first,
+;; and it checks the result word for word.  A result that changed the
+;; prose is shown in a separate buffer and the raw text is kept.  See
+;; `whisper-dvr-llm-region-skill-name' and
+;; `whisper-dvr-llm-region-verify'.
 
 ;;; Code:
 
@@ -309,6 +318,57 @@ Backends other than `claude-code' send the body of this file, minus its
 YAML front matter, as the system prompt.  When the file is missing,
 `whisper-dvr-llm-default-instructions' is used instead."
   :type 'file
+  :group 'whisper-dvr-llm)
+
+(defcustom whisper-dvr-llm-region-skill-name "latex-parse-only"
+  "Skill that `whisper-dvr-llm-process-region' asks the LLM to run.
+The default skill, latex-parse-only, divides the text into
+\\subsubsection blocks by topic, adds \\index keys and a TODO list, and
+leaves every word of the prose unchanged.  Set this option to
+\"transcript-parser\" to have the region command correct and rewrite
+the prose again, and set `whisper-dvr-llm-region-verify' to nil at the
+same time, because a rewrite always fails the check."
+  :type 'string
+  :group 'whisper-dvr-llm)
+
+(defcustom whisper-dvr-llm-region-skill-file
+  "~/.claude/skills/latex-parse-only/SKILL.md"
+  "Path to the SKILL.md of the skill used by the region command.
+Backends other than `claude-code' send the body of this file as the
+system prompt.  When the file is missing,
+`whisper-dvr-llm-parse-only-default-instructions' is used instead."
+  :type 'file
+  :group 'whisper-dvr-llm)
+
+(defcustom whisper-dvr-llm-parse-only-default-instructions
+  "You add LaTeX structure to a raw transcript without editing it.
+Every word of the input must appear in the output exactly once, in the same order, with the same spelling, capitalization, and punctuation.
+Do not correct grammar, expand contractions, remove filler words, paraphrase, summarize, reorder, or add any prose.
+You may make only these changes.
+1. Insert a \\subsubsection{Title} line where each topic begins.  Topics are contiguous runs of the transcript, and the first line is a heading.
+2. Insert \\index{term} lines below each heading, one per line.
+3. Change whitespace.  Put each sentence on its own line and separate paragraphs with one blank line.  Never add punctuation.
+4. Escape %, &, #, _, and $ in the prose with a backslash.
+5. Append a TODO list at the very end, when the speaker named tasks, in the form
+\\begin{itemize}[label=\\unchecked]
+\\item Task in the speaker's own words.
+\\end{itemize}
+Do not emit a preamble, \\documentclass, \\usepackage, \\begin{document}, or \\end{document}."
+  "Instructions used when `whisper-dvr-llm-region-skill-file' cannot be read.
+This text is a condensed copy of the latex-parse-only skill."
+  :type 'string
+  :group 'whisper-dvr-llm)
+
+(defcustom whisper-dvr-llm-region-verify t
+  "If non-nil, check that the region command left the prose unchanged.
+After the LLM returns, the headings, the \\index lines, the TODO list,
+the whitespace, and the backslashes before escaped characters are
+removed, and the words that remain are compared with the words of the
+raw text.  When they differ, the raw text stays in the buffer, the
+result goes to the buffer named by `whisper-dvr-llm-output-buffer-name',
+and the echo area names the first word that changed.  This guard
+catches rewritten or invented passages before they replace your text."
+  :type 'boolean
   :group 'whisper-dvr-llm)
 
 (defcustom whisper-dvr-llm-default-instructions
@@ -2838,10 +2898,15 @@ markers are released afterwards."
     (set-marker beg nil)
     (set-marker end nil)))
 
-(defun whisper-dvr--llm-process-region-async (buffer beg end &optional on-success)
+(defun whisper-dvr--llm-process-region-async (buffer beg end &optional on-success check)
   "Post-process the text between BEG and END in BUFFER in the background.
 BEG and END are positions or markers.  ON-SUCCESS, when non-nil, is a
-function of no arguments called after the result has been delivered."
+function of no arguments called after the result has been delivered.
+CHECK, when non-nil, is a function called with the raw text and the
+result.  It returns nil to accept the result or a string that explains
+why the result is rejected.  A rejected result goes to the buffer named
+by `whisper-dvr-llm-output-buffer-name', the raw text stays in place,
+and ON-SUCCESS is not called."
   (with-current-buffer buffer
     (let* ((raw (buffer-substring-no-properties beg end))
            (mbeg (copy-marker beg t))
@@ -2850,8 +2915,16 @@ function of no arguments called after the result has been delivered."
           (whisper-dvr-llm-process-text
            raw
            (lambda (result)
-             (whisper-dvr--llm-deliver buffer mbeg mend raw result)
-             (when on-success (funcall on-success)))
+             (let ((problem (and check (funcall check raw result))))
+               (if problem
+                   (progn
+                     (set-marker mbeg nil)
+                     (set-marker mend nil)
+                     (whisper-dvr--llm-show-in-buffer result)
+                     (message "whisper-dvr: raw text kept because %s; the LLM result is in %s"
+                              problem whisper-dvr-llm-output-buffer-name))
+                 (whisper-dvr--llm-deliver buffer mbeg mend raw result)
+                 (when on-success (funcall on-success)))))
            (lambda (msg)
              (set-marker mbeg nil)
              (set-marker mend nil)
@@ -2957,21 +3030,83 @@ the processed text has been delivered."
              (when on-success (funcall on-success))))))
       (when (markerp start) (set-marker start nil)))))
 
+;;;; Parse-only checking
+;;
+;; The check works like a proofreader holding the original beside the
+;; galley.  Headings, index lines, line breaks, and the TODO list are
+;; allowed additions, so they are set aside first.  The words that are
+;; left must match the original one for one.
+
+(defconst whisper-dvr--llm-structure-line-regexp
+  "^[ \t]*\\\\\\(?:subsubsection\\*?\\|index\\){.*}[ \t]*$"
+  "Regexp matching a heading or an index line added by the parse-only skill.")
+
+(defconst whisper-dvr--llm-todo-block-regexp
+  "^[ \t]*\\\\begin{itemize}\\[label=\\\\unchecked\\]\\(?:.\\|\n\\)*?\\\\end{itemize}[ \t]*$"
+  "Regexp matching the TODO list appended by the parse-only skill.")
+
+(defun whisper-dvr--llm-prose-words (text &optional structured)
+  "Return the list of words in the prose of TEXT.
+With STRUCTURED non-nil, TEXT is LLM output, so its TODO lists,
+\\subsubsection lines, and \\index lines are dropped first.  In both
+cases a backslash before %, &, #, _, or $ is removed, so an escaped
+character matches the bare one in the raw text."
+  (with-temp-buffer
+    (insert text)
+    (when structured
+      (goto-char (point-min))
+      (while (re-search-forward whisper-dvr--llm-todo-block-regexp nil t)
+        (replace-match "" t t))
+      (goto-char (point-min))
+      (flush-lines whisper-dvr--llm-structure-line-regexp))
+    (goto-char (point-min))
+    (while (re-search-forward "\\\\\\([%&#_$]\\)" nil t)
+      (replace-match "\\1" t))
+    (split-string (buffer-string))))
+
+(defun whisper-dvr-llm-parse-only-check (raw result)
+  "Return nil when every word of RAW survives in RESULT, in order.
+Otherwise return a string that names the first word that differs.
+RESULT may add \\subsubsection lines, \\index lines, a TODO list,
+whitespace, and backslashes before LaTeX special characters."
+  (let* ((a (vconcat (whisper-dvr--llm-prose-words raw)))
+         (b (vconcat (whisper-dvr--llm-prose-words result t)))
+         (na (length a))
+         (nb (length b))
+         (i 0))
+    (while (and (< i na) (< i nb) (equal (aref a i) (aref b i)))
+      (setq i (1+ i)))
+    (unless (and (= i na) (= i nb))
+      (format "the prose changed at word %d of %d (expected %S, got %S)"
+              (1+ i) na
+              (if (< i na) (aref a i) "end of text")
+              (if (< i nb) (aref b i) "end of text")))))
+
 ;;;; Commands
 
 ;;;###autoload
 (defun whisper-dvr-llm-process-region (beg end)
-  "Post-process the transcript between BEG and END with the LLM.
-Without an active region the whole buffer is processed.  The result
-is placed according to `whisper-dvr-llm-insert-method'.  When
-`whisper-dvr-replacements-before-llm-commands' is non-nil, the text
-replacements are applied to the region first."
+  "Divide the transcript between BEG and END into topics with the LLM.
+Without an active region the whole buffer is processed.  The LLM runs
+the skill named by `whisper-dvr-llm-region-skill-name', which is
+latex-parse-only by default.  That skill adds \\subsubsection headings,
+\\index keys, and a TODO list but does not rewrite the prose.  The text
+replacements are not applied first.  When
+`whisper-dvr-llm-region-verify' is non-nil, a result whose words differ
+from the raw text is rejected and shown in a separate buffer.  An
+accepted result is placed according to `whisper-dvr-llm-insert-method'."
   (interactive
    (if (use-region-p)
        (list (region-beginning) (region-end))
      (list (point-min) (point-max))))
-  (setq end (whisper-dvr-replacements-prepare-region-for-llm beg end))
-  (whisper-dvr--llm-process-region-async (current-buffer) beg end))
+  (let ((whisper-dvr-llm-skill-name whisper-dvr-llm-region-skill-name)
+        (whisper-dvr-llm-skill-file whisper-dvr-llm-region-skill-file)
+        (whisper-dvr-llm-default-instructions
+         whisper-dvr-llm-parse-only-default-instructions)
+        (whisper-dvr-replacements-llm-note ""))
+    (whisper-dvr--llm-process-region-async
+     (current-buffer) beg end nil
+     (and whisper-dvr-llm-region-verify #'whisper-dvr-llm-parse-only-check))))
 
 ;;;###autoload
 (defun whisper-dvr-llm-process-file (file &optional open)

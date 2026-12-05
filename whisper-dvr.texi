@@ -7,7 +7,7 @@
 @c %**end of header
 
 @copying
-This manual is for whisper-dvr (version 0.8.2).
+This manual is for whisper-dvr (version 0.9.0).
 
 Copyright @copyright{} 2024-2026 Blaine Mooers.
 
@@ -449,8 +449,10 @@ Choose the backend and the model for the current session.
 
 @item whisper-dvr-llm-process-region
 @findex whisper-dvr-llm-process-region
-Post-process the active region, or the whole buffer when no region is
-active.
+Divide the active region, or the whole buffer when no region is
+active, into topics with the latex-parse-only skill, without
+rewriting the prose.  See the section on parsing a region without
+rewriting it, below.
 
 @item whisper-dvr-llm-process-file
 @findex whisper-dvr-llm-process-file
@@ -473,6 +475,41 @@ Show the command, exit code, standard error, and standard output of
 each LLM run.  Claude Code writes many of its errors to standard
 output, so check here when a failure message is unclear.
 @end table
+
+@section Parsing a region without rewriting it
+@cindex latex-parse-only skill
+@cindex parse-only check
+
+The transcript-parser skill corrects grammar and expands contractions,
+and that freedom lets the model rewrite passages or invent sentences.
+Since version 0.9.0, @code{whisper-dvr-llm-process-region} runs the
+latex-parse-only skill instead.  Think of the transcript as a strip of
+film.  The skill may cut it into scenes and put a title card before
+each scene, but it may not reshoot, trim, or reorder a frame.
+
+The skill may insert @code{\subsubsection} and @code{\index} lines,
+change line breaks, put a backslash before @samp{%}, @samp{&},
+@samp{#}, @samp{_}, and @samp{$}, and append a TODO list.  Every other
+character of the prose stays as spoken.
+
+The region command no longer applies the text replacements or the
+contractions table first, and it omits the replacement note from the
+prompt.  When @code{whisper-dvr-llm-region-verify} is non-nil, the
+command sets aside the headings, index lines, TODO list, whitespace,
+and escaping backslashes, and then compares the remaining words with
+the raw text one for one.  A result that fails goes to the buffer
+@file{*whisper-dvr-llm*}, the raw text stays in place, and the echo
+area names the first word that changed.
+
+Install the skill for Claude Code with @command{make install-skills},
+which copies @file{skills/latex-parse-only} to
+@file{~/.claude/skills/latex-parse-only}.
+
+To restore the behavior of version 0.8, set
+@code{whisper-dvr-llm-region-skill-name} to
+@code{"transcript-parser"}, point
+@code{whisper-dvr-llm-region-skill-file} at that skill, and set
+@code{whisper-dvr-llm-region-verify} to @code{nil}.
 
 @section LLM settings
 @cindex customization, LLM
@@ -516,6 +553,26 @@ The SKILL.md file whose body instructs the other backends.
 @item whisper-dvr-llm-default-instructions
 @vindex whisper-dvr-llm-default-instructions
 A condensed copy of the skill used when the skill file is missing.
+
+@item whisper-dvr-llm-region-skill-name
+@vindex whisper-dvr-llm-region-skill-name
+The skill used by @code{whisper-dvr-llm-process-region}.  Default
+@code{"latex-parse-only"}.
+
+@item whisper-dvr-llm-region-skill-file
+@vindex whisper-dvr-llm-region-skill-file
+The SKILL.md of the region skill, read by the backends other than
+@code{claude-code}.
+
+@item whisper-dvr-llm-parse-only-default-instructions
+@vindex whisper-dvr-llm-parse-only-default-instructions
+A condensed copy of the latex-parse-only skill used when the region
+skill file is missing.
+
+@item whisper-dvr-llm-region-verify
+@vindex whisper-dvr-llm-region-verify
+Non-nil rejects a region result whose words differ from the raw text.
+Default @code{t}.
 
 @item whisper-dvr-llm-claude-program
 @vindex whisper-dvr-llm-claude-program
@@ -786,10 +843,10 @@ found in the rule files.
 Show the raw text and the replacements of each pass.
 @end table
 
-@code{whisper-dvr-llm-process-region} and
-@code{whisper-dvr-llm-process-file} apply the replacements before they
-call the LLM unless @code{whisper-dvr-replacements-before-llm-commands}
-is @code{nil}.
+@code{whisper-dvr-llm-process-file} applies the replacements before it
+calls the LLM unless @code{whisper-dvr-replacements-before-llm-commands}
+is @code{nil}.  Since version 0.9.0, @code{whisper-dvr-llm-process-region}
+never applies them, because it must leave the prose alone.
 
 @section The Claude skill
 @cindex Claude skill
@@ -844,7 +901,7 @@ The word lists of the context rules.
 
 @item whisper-dvr-replacements-before-llm-commands
 @vindex whisper-dvr-replacements-before-llm-commands
-Non-nil applies the rules in the LLM region and file commands.
+Non-nil applies the rules in the LLM file command.
 
 @item whisper-dvr-replacements-log
 @itemx whisper-dvr-replacements-log-file
@@ -936,6 +993,16 @@ is not at fault.  Version 0.8.2 passes @option{--strict-mcp-config} by
 default, so no MCP server is loaded.  If your init file sets
 @code{whisper-dvr-llm-claude-args}, add that flag to your value.  Run
 @kbd{M-x whisper-dvr-llm-process-region} on the raw text to try again.
+
+@section Region result rejected
+@cindex error, parse-only check
+
+The message @samp{raw text kept because the prose changed at word N}
+means the model edited, dropped, or added prose, so the result was not
+inserted.  The rejected result is in @file{*whisper-dvr-llm*}.  Repeated
+rejections usually mean Claude Code did not load the skill, so confirm
+that @file{~/.claude/skills/latex-parse-only/SKILL.md} exists or run
+@command{make install-skills}.
 
 @section Transcript contains earlier recordings
 @cindex earlier transcripts in the result

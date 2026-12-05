@@ -21,6 +21,10 @@ SKILL_DIR = skills/$(SKILL)
 SKILL_DATA = $(SKILL_DIR)/data
 PYTHON ?= python3
 
+# Skills that Claude Code loads from ~/.claude/skills
+INSTALL_SKILLS = latex-parse-only
+CLAUDE_SKILLS_DIR ?= $(HOME)/.claude/skills
+
 # Package information
 PACKAGE_NAME = whisper-dvr
 VERSION = $(shell grep -E "^;; Version:" whisper-dvr.el | sed 's/;; Version: //')
@@ -38,7 +42,7 @@ STUB = --eval "(add-to-list 'load-path \".\")" \
 
 .PHONY: all check test test-verbose test-llm test-auto-delete test-replacements \
         test-python test-single lint lint-checkdoc lint-package compile clean \
-        help install-deps info pdf html docs skill-data skill-zip
+        help install-deps info pdf html docs skill-data skill-zip install-skills
 
 all: compile test lint
 
@@ -67,6 +71,7 @@ help:
 	@echo "  docs          Generate all documentation formats"
 	@echo "  skill-data    Rebuild the skill rules and a proposed deny list"
 	@echo "  skill-zip     Package the Claude skill as $(SKILL).zip"
+	@echo "  install-skills Copy $(INSTALL_SKILLS) to $(CLAUDE_SKILLS_DIR)"
 	@echo "  help          Show this help message"
 
 ## Install development dependencies
@@ -222,6 +227,15 @@ skill-zip:
 	  -x '*/__pycache__/*' '*/.pytest_cache/*' '*/data/replacements.csv' \
 	     '*/data/deny-proposed.txt' '*.DS_Store'
 	@echo "Wrote $(SKILL).zip"
+
+## Copy the skills that whisper-dvr asks Claude Code to run into the
+## folder that Claude Code reads.  An existing copy is replaced.
+install-skills:
+	@for s in $(INSTALL_SKILLS); do \
+	  mkdir -p "$(CLAUDE_SKILLS_DIR)/$$s" && \
+	  cp -R skills/$$s/. "$(CLAUDE_SKILLS_DIR)/$$s/" && \
+	  echo "Installed $$s in $(CLAUDE_SKILLS_DIR)/$$s"; \
+	done
 
 ## Run a single test (usage: make test-single TEST=test-name)
 test-single:

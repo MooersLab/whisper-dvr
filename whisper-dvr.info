@@ -1,7 +1,7 @@
-This is whisper-dvr.info, produced by makeinfo version 7.3 from
+This is whisper-dvr.info, produced by makeinfo version 7.1 from
 whisper-dvr.texi.
 
-This manual is for whisper-dvr (version 0.8.2).
+This manual is for whisper-dvr (version 0.9.0).
 
    Copyright © 2024-2026 Blaine Mooers.
 
@@ -24,7 +24,7 @@ whisper-dvr
 whisper-dvr is an Emacs package that provides a convenient interface for
 transcribing audio files from a digital voice recorder using whisper.el.
 
-   This manual is for whisper-dvr (version 0.8.2).
+   This manual is for whisper-dvr (version 0.9.0).
 
    Copyright © 2024-2026 Blaine Mooers.
 
@@ -372,8 +372,10 @@ matching project if you want them gone.
      Choose the backend and the model for the current session.
 
 ‘whisper-dvr-llm-process-region’
-     Post-process the active region, or the whole buffer when no region
-     is active.
+     Divide the active region, or the whole buffer when no region is
+     active, into topics with the latex-parse-only skill, without
+     rewriting the prose.  See the section on parsing a region without
+     rewriting it, below.
 
 ‘whisper-dvr-llm-process-file’
      Read a transcript file such as ‘notes.txt’ and write
@@ -392,7 +394,38 @@ matching project if you want them gone.
      each LLM run.  Claude Code writes many of its errors to standard
      output, so check here when a failure message is unclear.
 
-5.5 LLM settings
+5.5 Parsing a region without rewriting it
+=========================================
+
+The transcript-parser skill corrects grammar and expands contractions,
+and that freedom lets the model rewrite passages or invent sentences.
+Since version 0.9.0, ‘whisper-dvr-llm-process-region’ runs the
+latex-parse-only skill instead.  Think of the transcript as a strip of
+film.  The skill may cut it into scenes and put a title card before each
+scene, but it may not reshoot, trim, or reorder a frame.
+
+   The skill may insert ‘\subsubsection’ and ‘\index’ lines, change line
+breaks, put a backslash before ‘%’, ‘&’, ‘#’, ‘_’, and ‘$’, and append a
+TODO list.  Every other character of the prose stays as spoken.
+
+   The region command no longer applies the text replacements or the
+contractions table first, and it omits the replacement note from the
+prompt.  When ‘whisper-dvr-llm-region-verify’ is non-nil, the command
+sets aside the headings, index lines, TODO list, whitespace, and
+escaping backslashes, and then compares the remaining words with the raw
+text one for one.  A result that fails goes to the buffer
+‘*whisper-dvr-llm*’, the raw text stays in place, and the echo area
+names the first word that changed.
+
+   Install the skill for Claude Code with ‘make install-skills’, which
+copies ‘skills/latex-parse-only’ to ‘~/.claude/skills/latex-parse-only’.
+
+   To restore the behavior of version 0.8, set
+‘whisper-dvr-llm-region-skill-name’ to ‘"transcript-parser"’, point
+‘whisper-dvr-llm-region-skill-file’ at that skill, and set
+‘whisper-dvr-llm-region-verify’ to ‘nil’.
+
+5.6 LLM settings
 ================
 
 ‘whisper-dvr-llm-postprocess’
@@ -424,6 +457,22 @@ matching project if you want them gone.
 
 ‘whisper-dvr-llm-default-instructions’
      A condensed copy of the skill used when the skill file is missing.
+
+‘whisper-dvr-llm-region-skill-name’
+     The skill used by ‘whisper-dvr-llm-process-region’.  Default
+     ‘"latex-parse-only"’.
+
+‘whisper-dvr-llm-region-skill-file’
+     The SKILL.md of the region skill, read by the backends other than
+     ‘claude-code’.
+
+‘whisper-dvr-llm-parse-only-default-instructions’
+     A condensed copy of the latex-parse-only skill used when the region
+     skill file is missing.
+
+‘whisper-dvr-llm-region-verify’
+     Non-nil rejects a region result whose words differ from the raw
+     text.  Default ‘t’.
 
 ‘whisper-dvr-llm-claude-program’
      Path to Claude Code.  Emacs started from the macOS Dock may need a
@@ -652,9 +701,10 @@ change is one undo step.
 ‘whisper-dvr-replacements-show-log’
      Show the raw text and the replacements of each pass.
 
-   ‘whisper-dvr-llm-process-region’ and ‘whisper-dvr-llm-process-file’
-apply the replacements before they call the LLM unless
-‘whisper-dvr-replacements-before-llm-commands’ is ‘nil’.
+   ‘whisper-dvr-llm-process-file’ applies the replacements before it
+calls the LLM unless ‘whisper-dvr-replacements-before-llm-commands’ is
+‘nil’.  Since version 0.9.0, ‘whisper-dvr-llm-process-region’ never
+applies them, because it must leave the prose alone.
 
 7.4 The Claude skill
 ====================
@@ -696,7 +746,7 @@ Emacs.  ‘make skill-zip’ packages it.  Both engines pass the cases in
      ‘t’ always leaves them, and ‘nil’ never does.
 
 ‘whisper-dvr-replacements-before-llm-commands’
-     Non-nil applies the rules in the LLM region and file commands.
+     Non-nil applies the rules in the LLM file command.
 
 ‘whisper-dvr-replacements-log’
 ‘whisper-dvr-replacements-log-file’
@@ -777,7 +827,17 @@ no MCP server is loaded.  If your init file sets
 ‘whisper-dvr-llm-claude-args’, add that flag to your value.  Run ‘M-x
 whisper-dvr-llm-process-region’ on the raw text to try again.
 
-9.2 Transcript contains earlier recordings
+9.2 Region result rejected
+==========================
+
+The message ‘raw text kept because the prose changed at word N’ means
+the model edited, dropped, or added prose, so the result was not
+inserted.  The rejected result is in ‘*whisper-dvr-llm*’.  Repeated
+rejections usually mean Claude Code did not load the skill, so confirm
+that ‘~/.claude/skills/latex-parse-only/SKILL.md’ exists or run ‘make
+install-skills’.
+
+9.3 Transcript contains earlier recordings
 ==========================================
 
 The inserted text holds material from recordings that were transcribed
@@ -861,7 +921,7 @@ you run an older version, apply the settings in the section "Keeping
 earlier transcripts out of the result" of the chapter on LLM
 post-processing.
 
-9.3 DVR directory does not exist
+9.4 DVR directory does not exist
 ================================
 
 Ensure your DVR is connected and mounted.  Check the mount path with:
@@ -869,7 +929,7 @@ Ensure your DVR is connected and mounted.  Check the mount path with:
      ls /Volumes/  # macOS
      ls /media/    # Linux
 
-9.4 No audio files found
+9.5 No audio files found
 ========================
 
 Verify that:
@@ -877,7 +937,7 @@ Verify that:
    • The directory contains files with supported extensions
    • File permissions allow reading
 
-9.5 Transcription starts recording instead of transcribing
+9.6 Transcription starts recording instead of transcribing
 ==========================================================
 
 This was a bug in versions prior to 0.2.0.  The issue occurred because
@@ -927,7 +987,7 @@ Concept Index
 * auto memory, Claude Code:              LLM Post-Processing. (line  39)
 * automatic deletion:                    Automatic Deletion.  (line   6)
 * backends, LLM:                         LLM Post-Processing. (line 133)
-* Claude skill:                          Text Replacements.   (line 104)
+* Claude skill:                          Text Replacements.   (line 105)
 * commands:                              Usage.               (line  48)
 * configuration:                         Configuration.       (line   6)
 * contractions:                          Text Replacements.   (line   6)
@@ -937,35 +997,38 @@ Concept Index
 * customization, directory:              Customization.       (line   9)
 * customization, file extensions:        Customization.       (line  39)
 * customization, internal memory:        Customization.       (line  28)
-* customization, LLM:                    LLM Post-Processing. (line 202)
+* customization, LLM:                    LLM Post-Processing. (line 235)
 * customization, SD card:                Customization.       (line  18)
-* customization, text replacements:      Text Replacements.   (line 112)
+* customization, text replacements:      Text Replacements.   (line 113)
 * deleting recordings:                   Automatic Deletion.  (line   6)
 * directory, changing:                   Usage.               (line  22)
 * earlier transcripts in the result:     LLM Post-Processing. (line  39)
-* earlier transcripts in the result <1>: Troubleshooting.     (line  27)
-* easysession:                           Troubleshooting.     (line  27)
-* error, directory not found:            Troubleshooting.     (line 111)
+* earlier transcripts in the result <1>: Troubleshooting.     (line  37)
+* easysession:                           Troubleshooting.     (line  37)
+* error, directory not found:            Troubleshooting.     (line 121)
 * error, LLM:                            Troubleshooting.     (line   9)
-* error, no files found:                 Troubleshooting.     (line 119)
-* error, wrong number of arguments:      Troubleshooting.     (line 127)
+* error, no files found:                 Troubleshooting.     (line 129)
+* error, parse-only check:               Troubleshooting.     (line  27)
+* error, wrong number of arguments:      Troubleshooting.     (line 137)
 * installation, manual:                  Installation.        (line  18)
 * installation, straight.el:             Installation.        (line   9)
 * isolation of Claude Code jobs:         LLM Post-Processing. (line  39)
+* latex-parse-only skill:                LLM Post-Processing. (line 204)
 * LLM post-processing:                   LLM Post-Processing. (line   6)
 * local models:                          LLM Post-Processing. (line 133)
 * memory card:                           Usage.               (line  29)
-* perspective.el:                        Troubleshooting.     (line  27)
+* parse-only check:                      LLM Post-Processing. (line 204)
+* perspective.el:                        Troubleshooting.     (line  37)
 * SD card:                               Usage.               (line  29)
-* session manager, frame parameters:     Troubleshooting.     (line  27)
+* session manager, frame parameters:     Troubleshooting.     (line  37)
 * text replacements:                     Text Replacements.   (line   6)
 * tiers, replacement:                    Text Replacements.   (line  22)
 * transcript-parser skill:               LLM Post-Processing. (line   6)
-* troubleshooting:                       Troubleshooting.     (line   6)
+* troubleshooting:                       Troubleshooting.     (line   5)
 * usage, basic:                          Usage.               (line   9)
 * Voice-In Plus:                         Text Replacements.   (line   6)
-* whisper-file, API change:              Troubleshooting.     (line 127)
-* whisper-stdout buffer:                 Troubleshooting.     (line  27)
+* whisper-file, API change:              Troubleshooting.     (line 137)
+* whisper-stdout buffer:                 Troubleshooting.     (line  37)
 
 Function Index
 ==============
@@ -974,12 +1037,12 @@ Function Index
 * Menu:
 
 * whisper-dvr:                           Usage.               (line  49)
-* whisper-dvr-llm-cancel:                LLM Post-Processing. (line 188)
-* whisper-dvr-llm-process-file:          LLM Post-Processing. (line 183)
+* whisper-dvr-llm-cancel:                LLM Post-Processing. (line 190)
+* whisper-dvr-llm-process-file:          LLM Post-Processing. (line 185)
 * whisper-dvr-llm-process-region:        LLM Post-Processing. (line 179)
 * whisper-dvr-llm-select-backend:        LLM Post-Processing. (line 176)
-* whisper-dvr-llm-show-log:              LLM Post-Processing. (line 195)
-* whisper-dvr-llm-test-backend:          LLM Post-Processing. (line 191)
+* whisper-dvr-llm-show-log:              LLM Post-Processing. (line 197)
+* whisper-dvr-llm-test-backend:          LLM Post-Processing. (line 193)
 * whisper-dvr-replacements-apply-buffer: Text Replacements.   (line  79)
 * whisper-dvr-replacements-apply-file:   Text Replacements.   (line  83)
 * whisper-dvr-replacements-apply-region: Text Replacements.   (line  76)
@@ -1008,50 +1071,56 @@ Variable Index
 * whisper-dvr-directory:                 Customization.       (line   9)
 * whisper-dvr-file-extensions:           Customization.       (line  39)
 * whisper-dvr-internal-memory-directory: Customization.       (line  28)
-* whisper-dvr-llm-after-process-hook:    LLM Post-Processing. (line 290)
-* whisper-dvr-llm-api-key:               LLM Post-Processing. (line 219)
-* whisper-dvr-llm-api-url:               LLM Post-Processing. (line 216)
-* whisper-dvr-llm-backend:               LLM Post-Processing. (line 206)
-* whisper-dvr-llm-claude-args:           LLM Post-Processing. (line 240)
-* whisper-dvr-llm-claude-embed-skill:    LLM Post-Processing. (line 258)
-* whisper-dvr-llm-claude-program:        LLM Post-Processing. (line 233)
-* whisper-dvr-llm-claude-prompt:         LLM Post-Processing. (line 237)
-* whisper-dvr-llm-claude-set-env:        LLM Post-Processing. (line 246)
-* whisper-dvr-llm-claude-unset-env:      LLM Post-Processing. (line 252)
-* whisper-dvr-llm-command:               LLM Post-Processing. (line 261)
-* whisper-dvr-llm-curl-program:          LLM Post-Processing. (line 282)
-* whisper-dvr-llm-default-instructions:  LLM Post-Processing. (line 230)
-* whisper-dvr-llm-default-models:        LLM Post-Processing. (line 213)
-* whisper-dvr-llm-function:              LLM Post-Processing. (line 264)
-* whisper-dvr-llm-insert-method:         LLM Post-Processing. (line 267)
-* whisper-dvr-llm-max-tokens:            LLM Post-Processing. (line 276)
-* whisper-dvr-llm-model:                 LLM Post-Processing. (line 209)
-* whisper-dvr-llm-output-buffer-name:    LLM Post-Processing. (line 270)
-* whisper-dvr-llm-postprocess:           LLM Post-Processing. (line 203)
-* whisper-dvr-llm-skill-file:            LLM Post-Processing. (line 227)
-* whisper-dvr-llm-skill-name:            LLM Post-Processing. (line 223)
-* whisper-dvr-llm-temperature:           LLM Post-Processing. (line 279)
-* whisper-dvr-llm-timeout:               LLM Post-Processing. (line 273)
-* whisper-dvr-llm-wait-message:          LLM Post-Processing. (line 285)
+* whisper-dvr-llm-after-process-hook:    LLM Post-Processing. (line 339)
+* whisper-dvr-llm-api-key:               LLM Post-Processing. (line 252)
+* whisper-dvr-llm-api-url:               LLM Post-Processing. (line 249)
+* whisper-dvr-llm-backend:               LLM Post-Processing. (line 239)
+* whisper-dvr-llm-claude-args:           LLM Post-Processing. (line 289)
+* whisper-dvr-llm-claude-embed-skill:    LLM Post-Processing. (line 307)
+* whisper-dvr-llm-claude-program:        LLM Post-Processing. (line 282)
+* whisper-dvr-llm-claude-prompt:         LLM Post-Processing. (line 286)
+* whisper-dvr-llm-claude-set-env:        LLM Post-Processing. (line 295)
+* whisper-dvr-llm-claude-unset-env:      LLM Post-Processing. (line 301)
+* whisper-dvr-llm-command:               LLM Post-Processing. (line 310)
+* whisper-dvr-llm-curl-program:          LLM Post-Processing. (line 331)
+* whisper-dvr-llm-default-instructions:  LLM Post-Processing. (line 263)
+* whisper-dvr-llm-default-models:        LLM Post-Processing. (line 246)
+* whisper-dvr-llm-function:              LLM Post-Processing. (line 313)
+* whisper-dvr-llm-insert-method:         LLM Post-Processing. (line 316)
+* whisper-dvr-llm-max-tokens:            LLM Post-Processing. (line 325)
+* whisper-dvr-llm-model:                 LLM Post-Processing. (line 242)
+* whisper-dvr-llm-output-buffer-name:    LLM Post-Processing. (line 319)
+* whisper-dvr-llm-parse-only-default-instructions: LLM Post-Processing.
+                                                              (line 274)
+* whisper-dvr-llm-postprocess:           LLM Post-Processing. (line 236)
+* whisper-dvr-llm-region-skill-file:     LLM Post-Processing. (line 270)
+* whisper-dvr-llm-region-skill-name:     LLM Post-Processing. (line 266)
+* whisper-dvr-llm-region-verify:         LLM Post-Processing. (line 278)
+* whisper-dvr-llm-skill-file:            LLM Post-Processing. (line 260)
+* whisper-dvr-llm-skill-name:            LLM Post-Processing. (line 256)
+* whisper-dvr-llm-temperature:           LLM Post-Processing. (line 328)
+* whisper-dvr-llm-timeout:               LLM Post-Processing. (line 322)
+* whisper-dvr-llm-wait-message:          LLM Post-Processing. (line 334)
 * whisper-dvr-replacements-before-llm-commands: Text Replacements.
-                                                              (line 141)
-* whisper-dvr-replacements-context:      Text Replacements.   (line 128)
-* whisper-dvr-replacements-date-format:  Text Replacements.   (line 148)
-* whisper-dvr-replacements-deny-file:    Text Replacements.   (line 122)
-* whisper-dvr-replacements-ed-base-verbs: Text Replacements.  (line 134)
-* whisper-dvr-replacements-enabled:      Text Replacements.   (line 113)
-* whisper-dvr-replacements-extra-files:  Text Replacements.   (line 119)
-* whisper-dvr-replacements-file:         Text Replacements.   (line 116)
-* whisper-dvr-replacements-had-triggers: Text Replacements.   (line 134)
-* whisper-dvr-replacements-has-triggers: Text Replacements.   (line 134)
-* whisper-dvr-replacements-llm-note:     Text Replacements.   (line 151)
-* whisper-dvr-replacements-log:          Text Replacements.   (line 145)
-* whisper-dvr-replacements-log-file:     Text Replacements.   (line 145)
-* whisper-dvr-replacements-skip-ambiguous: Text Replacements. (line 137)
+                                                              (line 142)
+* whisper-dvr-replacements-context:      Text Replacements.   (line 129)
+* whisper-dvr-replacements-date-format:  Text Replacements.   (line 149)
+* whisper-dvr-replacements-deny-file:    Text Replacements.   (line 123)
+* whisper-dvr-replacements-ed-base-verbs: Text Replacements.  (line 135)
+* whisper-dvr-replacements-enabled:      Text Replacements.   (line 114)
+* whisper-dvr-replacements-extra-files:  Text Replacements.   (line 120)
+* whisper-dvr-replacements-file:         Text Replacements.   (line 117)
+* whisper-dvr-replacements-had-triggers: Text Replacements.   (line 135)
+* whisper-dvr-replacements-has-triggers: Text Replacements.   (line 135)
+* whisper-dvr-replacements-llm-note:     Text Replacements.   (line 152)
+* whisper-dvr-replacements-log:          Text Replacements.   (line 146)
+* whisper-dvr-replacements-log-file:     Text Replacements.   (line 146)
+* whisper-dvr-replacements-skip-ambiguous: Text Replacements. (line 138)
 * whisper-dvr-replacements-skippable-words: Text Replacements.
-                                                              (line 134)
-* whisper-dvr-replacements-tiers:        Text Replacements.   (line 125)
+                                                              (line 135)
+* whisper-dvr-replacements-tiers:        Text Replacements.   (line 126)
 * whisper-dvr-sd-card-directory:         Customization.       (line  18)
+
 
 
 Tag Table:
@@ -1061,18 +1130,17 @@ Node: Installation2771
 Node: Configuration3418
 Node: Usage3763
 Node: LLM Post-Processing6417
-Node: Automatic Deletion18277
-Node: Text Replacements21163
-Node: Customization27216
-Node: Troubleshooting28452
-Node: Contributing34211
-Node: License34516
-Node: Index34866
+Node: Automatic Deletion20634
+Node: Text Replacements23520
+Node: Customization29639
+Node: Troubleshooting30875
+Node: Contributing37067
+Node: License37372
+Node: Index37722
 
 End Tag Table
 
 
 Local Variables:
 coding: utf-8
-Info-documentlanguage: en
 End:

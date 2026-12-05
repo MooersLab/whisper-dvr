@@ -1,4 +1,4 @@
-![Version](https://img.shields.io/static/v1?label=whisper-dvr&message=0.8&color=brightcolor)
+![Version](https://img.shields.io/static/v1?label=whisper-dvr&message=0.9&color=brightcolor)
 [![License: GPL v3](https://img.shields.io/badge/License-GPLv3-blue.svg)](https://www.gnu.org/licenses/gpl-3.0)
 [![Emacs](https://img.shields.io/badge/Emacs-27.1+-purple.svg)](https://www.gnu.org/software/emacs/)
 
@@ -11,7 +11,8 @@ I have used it for about 1000 hours.
 
 As of version 0.6, you can process that transcript by sending it to an LLM, applying a transcript-parser skill, and returning the parsed transcript with a TODO list at the bottom.
 You can do live transcription with the whisperer package.EL by running the whisper–run command.
-You can select the directly dictated transcript, make a region from it, and then run the library command M-x whisper-dvr-llm-process-region to apply the transcript parser skill.
+You can select the directly dictated transcript, make a region from it, and then run the library command M-x whisper-dvr-llm-process-region.
+As of version 0.9, that command applies the latex-parse-only skill, which divides the text into `\subsubsection` blocks by topic, adds `\index` keys and a TODO list, and leaves every word you said unchanged.
 
 As of version 0.8, the transcript first passes through your Voice-In Plus text replacements, which expand contractions and fix words that Whisper mishears.
 You can apply the same replacements to any region, buffer, or file, and a companion Claude skill applies them outside Emacs.
@@ -557,9 +558,54 @@ The key is written to a private temporary file that curl reads, so it never appe
 
 ### Post-processing text that is already in a buffer or a file
 
-- `M-x whisper-dvr-llm-process-region` sends the active region, or the whole buffer when no region is active, to the LLM.
+- `M-x whisper-dvr-llm-process-region` sends the active region, or the whole buffer when no region is active, to the LLM with the latex-parse-only skill. See the next section.
 - `M-x whisper-dvr-llm-process-file` reads a transcript file such as `notes.txt` and writes `notes_parsed.tex` beside it, which matches the convention of the skill. With a prefix argument, it opens the new file.
 - `M-x whisper-dvr-llm-cancel` stops every running request and leaves the raw text in place.
+
+### Parsing a region without rewriting it
+
+The transcript-parser skill corrects grammar, expands contractions, and repairs run-on sentences.
+That freedom also lets the model rewrite passages and, at times, invent sentences you never said.
+Version 0.9.0 gives `whisper-dvr-llm-process-region` its own skill, latex-parse-only, which may only add structure.
+
+Think of the transcript as a strip of film.
+The skill may cut it into scenes and put a title card before each scene, but it may not reshoot, trim, or reorder a frame.
+It may insert `\subsubsection` and `\index` lines, change line breaks, put a backslash before `%`, `&`, `#`, `_`, and `$`, and append a TODO list.
+Every other character of the prose stays as spoken, including contractions, filler words, and lowercase sentence starts.
+
+The region command makes three changes compared with version 0.8.
+
+1. It asks for the skill named by `whisper-dvr-llm-region-skill-name`, which is `latex-parse-only` by default.
+   The DVR workflow and `whisper-dvr-llm-process-file` still use `whisper-dvr-llm-skill-name`.
+2. It no longer applies the Voice-In text replacements or the contractions table first, and it leaves the note about replacements out of the prompt.
+3. It checks the result word for word.
+   The headings, index lines, TODO list, whitespace, and escaping backslashes are set aside, and the words that remain must match the raw text one for one.
+   A result that fails goes to `*whisper-dvr-llm*`, the raw text stays in your buffer, and the echo area names the first word that changed.
+
+#### Tutorial: installing the skill
+
+1. Copy the skill into your Claude Code skills folder.
+
+   ```bash
+   cd ~/6112MooersLabGitHubLabRepos/whisper-dvr
+   make install-skills
+   ```
+
+   The target copies `skills/latex-parse-only` to `~/.claude/skills/latex-parse-only`.
+2. Restart Emacs, or run `M-x load-library RET whisper-dvr RET` after `make compile`.
+3. Select a dictated passage and run `M-x whisper-dvr-llm-process-region`.
+4. When the echo area reports "raw text kept because the prose changed at word ...", open `*whisper-dvr-llm*` to see what the model changed, and run the command again.
+
+Backends other than `claude-code` read `whisper-dvr-llm-region-skill-file`.
+When that file is missing, they receive the condensed copy in `whisper-dvr-llm-parse-only-default-instructions`.
+
+To return the region command to the old behavior, set the skill back and turn the check off, because a rewrite always fails the check.
+
+```elisp
+(setq whisper-dvr-llm-region-skill-name "transcript-parser"
+      whisper-dvr-llm-region-skill-file "~/.claude/skills/transcript-parser/SKILL.md"
+      whisper-dvr-llm-region-verify nil)
+```
 
 ### LLM settings
 
@@ -573,6 +619,10 @@ The key is written to a private temporary file that curl reads, so it never appe
 | `whisper-dvr-llm-api-key` | `nil` | String, function, or nil for environment and auth-source |
 | `whisper-dvr-llm-skill-name` | `"transcript-parser"` | Skill the harness is asked to run |
 | `whisper-dvr-llm-skill-file` | `~/.claude/skills/transcript-parser/SKILL.md` | Skill text for the other backends |
+| `whisper-dvr-llm-region-skill-name` | `"latex-parse-only"` | Skill used by `whisper-dvr-llm-process-region` |
+| `whisper-dvr-llm-region-skill-file` | `~/.claude/skills/latex-parse-only/SKILL.md` | Region skill text for the other backends |
+| `whisper-dvr-llm-parse-only-default-instructions` | Condensed copy of the skill | Fallback when the region skill file is missing |
+| `whisper-dvr-llm-region-verify` | `t` | Reject a region result whose words differ from the raw text |
 | `whisper-dvr-llm-claude-program` | `"claude"` | Path to Claude Code |
 | `whisper-dvr-llm-claude-args` | `--output-format text --tools Skill --allowedTools Skill --no-session-persistence --strict-mcp-config` | Extra CLI arguments. The default isolates each job from earlier transcripts and from MCP servers |
 | `whisper-dvr-llm-claude-set-env` | `("CLAUDE_CODE_DISABLE_AUTO_MEMORY=1")` | Variables set for the Claude Code process, so auto memory stays off |
@@ -712,7 +762,8 @@ The same rules work on any text.
 - `M-x whisper-dvr-replacements-apply-file` writes `notes-replaced.txt` beside `notes.txt` and leaves the original alone.
 
 Each command is one undo step.
-`whisper-dvr-llm-process-region` and `whisper-dvr-llm-process-file` also apply the replacements before they call the LLM, unless `whisper-dvr-replacements-before-llm-commands` is nil.
+`whisper-dvr-llm-process-file` also applies the replacements before it calls the LLM, unless `whisper-dvr-replacements-before-llm-commands` is nil.
+Since version 0.9.0, `whisper-dvr-llm-process-region` never applies them, because it must leave your words alone.
 
 ### The Claude skill
 
@@ -732,7 +783,7 @@ Both engines pass the cases in `skills/voice-in-replacements/tests/replacement-c
 | `whisper-dvr-replacements-tiers` | `(contraction correction)` | Tiers that are applied |
 | `whisper-dvr-replacements-context` | `t` | Read 's and 'd contractions from the next word |
 | `whisper-dvr-replacements-skip-ambiguous` | `when-llm` | Leave I'd and it's for the LLM when it runs |
-| `whisper-dvr-replacements-before-llm-commands` | `t` | Apply the rules in the LLM region and file commands |
+| `whisper-dvr-replacements-before-llm-commands` | `t` | Apply the rules in the LLM file command |
 | `whisper-dvr-replacements-log` | `t` | Record each pass in `*whisper-dvr-replacements*` |
 | `whisper-dvr-replacements-log-file` | `nil` | Also append each record to this file |
 | `whisper-dvr-replacements-date-format` | `"%Y-%m-%d"` | Format for the `<date>` code |
@@ -751,7 +802,7 @@ Both engines pass the cases in `skills/voice-in-replacements/tests/replacement-c
 | `whisper-dvr-toggle-auto-delete` | Turn automatic deletion of processed recordings on or off |
 | `whisper-dvr-toggle-llm-postprocess` | Turn LLM post-processing of new transcripts on or off |
 | `whisper-dvr-llm-select-backend` | Choose the LLM backend and model for this session |
-| `whisper-dvr-llm-process-region` | Post-process the region or buffer with the LLM |
+| `whisper-dvr-llm-process-region` | Add topic headings, index keys, and a TODO list to the region without rewriting it |
 | `whisper-dvr-llm-process-file` | Write `FILE_parsed.tex` from a transcript file |
 | `whisper-dvr-llm-cancel` | Cancel running LLM requests |
 | `whisper-dvr-llm-test-backend` | Send a short sample transcript to check the backend |
@@ -944,7 +995,7 @@ F whisper-dvr-test-default-directory
 | Clear All Files | 9 | Bulk clearing of audio files |
 | Integration | 4 | End-to-end workflows |
 | Edge Cases | 3 | Unusual inputs |
-| LLM Post-Processing | 41 | Settings, request building, response parsing, delivery, subprocess runs, timeouts, and the whisper.el hook flow |
+| LLM Post-Processing | 50 | Settings, request building, response parsing, delivery, subprocess runs, timeouts, and the whisper.el hook flow |
 | Automatic Deletion | 14 | DVR location check, deletion method, the stage that triggers removal, the whisper.el and LLM hook flows, and the toggle |
 | Text Replacements | 20 | CSV parsing, tiers, the shared cases, context rules for contractions, the cache, the region, buffer, and file commands, the log, and the whisper.el hook |
 
@@ -980,6 +1031,7 @@ whisper-dvr/
 ├── whisper-dvr-test.el     # ERT test suite
 ├── whisper-dvr-replacements-test.el  # Text replacement tests
 ├── skills/voice-in-replacements/     # Claude skill with the Python engine
+├── skills/latex-parse-only/          # Skill for the region command
 ├── whisper-dvr.texi        # Texinfo documentation source
 ├── whisper-dvr.info        # Compiled Info manual (generated)
 ├── Makefile                # Build and test automation
@@ -994,6 +1046,14 @@ whisper-dvr/
 A warning that begins with "LLM post-processing skipped" means the backend could not run, so the plain transcription proceeded without it.
 The usual cause is that Emacs cannot find `claude`, `curl`, or the command in `whisper-dvr-llm-command` because Emacs did not inherit your shell PATH.
 Set `whisper-dvr-llm-claude-program` to a full path, or install the exec-path-from-shell package.
+
+### Region result rejected
+
+The message "raw text kept because the prose changed at word N" means the model edited, dropped, or added prose, so the result was not inserted.
+The rejected result is in `*whisper-dvr-llm*`.
+Compare it with your text, then run `M-x whisper-dvr-llm-process-region` again.
+Repeated rejections usually mean Claude Code did not load the skill.
+Confirm that `~/.claude/skills/latex-parse-only/SKILL.md` exists, or run `make install-skills`.
 
 ### LLM post-processing failed
 
@@ -1162,6 +1222,7 @@ I intend to do so soon.
 | Version 0.8.0 | Added text replacements from a Voice-In Plus export in the new library `whisper-dvr-replacements.el`. Each transcript is corrected after whisper.el finishes and before the LLM runs. Rules are sorted into tiers so that dictation commands never fire, a deny list blocks ordinary words, and contractions ending in 's or 'd are read from the next word. The contractions.csv table from expand-contractions.el loads as an override layer. New commands apply the rules to a region, a buffer, or a file. A companion Claude skill, voice-in-replacements, applies the same rules outside Emacs with byte-identical output. The suite grew from 105 tests to 125. | 11/1/2026 |
 | Version 0.8.1 | Isolated each Claude Code job so that text from earlier recordings cannot reach the parsed transcript. The default `whisper-dvr-llm-claude-args` now adds `--tools Skill` and `--no-session-persistence`, and the new option `whisper-dvr-llm-claude-set-env` turns off Claude Code auto memory for these jobs only. Added three ERT tests for the new defaults. | 11/17/2026 |
 | Version 0.8.2 | Added `--strict-mcp-config` to the default `whisper-dvr-llm-claude-args`, so a Claude Code job loads no MCP servers. A server with a tool schema that the API rejects no longer makes the job fail with an HTTP 400 error, and a file system server can no longer read older transcripts. Added one ERT test and a troubleshooting entry. | 11/17/2026 |
+| Version 0.9.0 | `whisper-dvr-llm-process-region` now runs the new latex-parse-only skill, which divides the text into `\subsubsection` blocks by topic and adds `\index` keys and a TODO list without rewriting the prose. The command no longer applies the text replacements first, and a new word-for-word check rejects any result that changed, dropped, or invented prose, keeping the raw text in place. New options `whisper-dvr-llm-region-skill-name`, `whisper-dvr-llm-region-skill-file`, `whisper-dvr-llm-parse-only-default-instructions`, and `whisper-dvr-llm-region-verify`, and a new `make install-skills` target. The suite grew from 132 tests to 141. | 12/2/2026 |
 
 ## Sources of funding
 
