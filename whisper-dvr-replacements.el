@@ -5,7 +5,7 @@
 ;; URL: https://github.com/MooersLab/whisper-dvr
 ;; Keywords: multimedia, convenience, wp
 ;; Package-Requires: ((emacs "27.1"))
-;; Version: 0.9.0
+;; Version: 0.10.0
 
 ;;; Commentary:
 ;; This library applies a table of text replacements to prose.  The
@@ -92,7 +92,10 @@ Command, action, and template rules are never applied to prose."
   "Whether to leave ambiguous contractions such as I'd and it's alone.
 These can mean had or would, is or has, and some are possessives.
 The value `when-llm' leaves them for the LLM when post-processing runs
-and expands them otherwise.  t always leaves them, nil never does."
+and expands them otherwise.  t always leaves them, nil never does.
+An LLM that keeps the prose word for word cannot resolve them, so
+`when-llm' also expands them when `whisper-dvr-llm-keep-prose' is
+non-nil and in `whisper-dvr-llm-replace-and-parse-region'."
   :type '(choice (const :tag "Leave them when the LLM runs" when-llm)
                  (const :tag "Always leave them" t)
                  (const :tag "Always expand them" nil))
@@ -167,7 +170,9 @@ The record holds the raw text and every replacement made."
   "If non-nil, the LLM file command applies replacements first.
 This covers `whisper-dvr-llm-process-file'.  Since version 0.9.0
 `whisper-dvr-llm-process-region' leaves the prose untouched and never
-applies the replacements."
+applies the replacements.  Use
+`whisper-dvr-llm-replace-and-parse-region' to apply them and then add
+the structure."
   :type 'boolean
   :group 'whisper-dvr-replacements)
 

@@ -7,7 +7,7 @@
 @c %**end of header
 
 @copying
-This manual is for whisper-dvr (version 0.9.0).
+This manual is for whisper-dvr (version 0.10.0).
 
 Copyright @copyright{} 2024-2026 Blaine Mooers.
 
@@ -259,6 +259,13 @@ Think of whisper.el as a court reporter who takes down every word, and
 of the LLM as the editor who turns that record into a clean document.
 The editor works in a separate process, so Emacs stays responsive.
 
+Since version 0.10.0, the editor may no longer touch your words by
+default.  The text replacements expand the contractions and correct the
+misheard words, and the LLM adds only the headings, the index keys,
+and the TODO list.  See the section on keeping your prose in the DVR
+workflow, below.  Set @code{whisper-dvr-llm-keep-prose} to @code{nil}
+to get the rewriting editor described above.
+
 @section How it works
 
 @enumerate
@@ -454,6 +461,14 @@ active, into topics with the latex-parse-only skill, without
 rewriting the prose.  See the section on parsing a region without
 rewriting it, below.
 
+@item whisper-dvr-llm-replace-and-parse-region
+@findex whisper-dvr-llm-replace-and-parse-region
+Apply the text replacements to the active region, or to the whole
+buffer when no region is active, and then divide it into topics with
+the latex-parse-only skill.  The replacements are one undo step and
+stay in the buffer when the LLM result is rejected.  The command needs
+@code{whisper-dvr-replacements-file}.
+
 @item whisper-dvr-llm-process-file
 @findex whisper-dvr-llm-process-file
 Read a transcript file such as @file{notes.txt} and write
@@ -510,6 +525,41 @@ To restore the behavior of version 0.8, set
 @code{"transcript-parser"}, point
 @code{whisper-dvr-llm-region-skill-file} at that skill, and set
 @code{whisper-dvr-llm-region-verify} to @code{nil}.
+
+@section Keeping your prose in the DVR workflow
+@cindex keeping the prose
+@cindex parse-only, DVR workflow
+
+The transcript-parser skill edits heavily.  Since version 0.10.0, the
+option @code{whisper-dvr-llm-keep-prose} is @code{t} by default and
+changes the DVR workflow into three stages.
+
+@enumerate
+@item
+The text replacements run on the raw transcript.  They expand
+contractions and correct misheard words from your table.  Ambiguous
+contractions such as I'd are expanded from the next word, because the
+LLM is no longer allowed to resolve them.
+@item
+The LLM runs the latex-parse-only skill on the replaced text and adds
+@code{\subsubsection} headings, @code{\index} keys, and the TODO list.
+@item
+The word-for-word check compares the result with the replaced text.  A
+result that fails stays out of your buffer, the replaced transcript is
+kept, and the recording stays on the DVR even when automatic deletion
+is on.
+@end enumerate
+
+Think of a typesetter who receives corrected copy from the
+proofreader.  The typesetter adds chapter titles and an index but is
+not allowed to change a word of the copy.
+
+The command @code{whisper-dvr-llm-replace-and-parse-region} runs the
+same three stages on text that is already in a buffer.
+
+To return the DVR workflow to the transcript-parser skill, set
+@code{whisper-dvr-llm-keep-prose} to @code{nil}.  The command
+@code{whisper-dvr-llm-process-file} is not affected by the option.
 
 @section LLM settings
 @cindex customization, LLM
@@ -573,6 +623,18 @@ skill file is missing.
 @vindex whisper-dvr-llm-region-verify
 Non-nil rejects a region result whose words differ from the raw text.
 Default @code{t}.
+
+@item whisper-dvr-llm-keep-prose
+@vindex whisper-dvr-llm-keep-prose
+Non-nil makes the DVR workflow run the text replacements, then the
+region skill, then the word-for-word check.  @code{nil} makes it run
+@code{whisper-dvr-llm-skill-name} without a check.  Default @code{t}.
+
+@item whisper-dvr-llm-keep-prose-note
+@vindex whisper-dvr-llm-keep-prose-note
+Sentences added to the parse-only instructions after the text
+replacements have run.  They tell the model to leave the remaining
+contractions and the LaTeX fragments alone.
 
 @item whisper-dvr-llm-claude-program
 @vindex whisper-dvr-llm-claude-program
@@ -846,7 +908,9 @@ Show the raw text and the replacements of each pass.
 @code{whisper-dvr-llm-process-file} applies the replacements before it
 calls the LLM unless @code{whisper-dvr-replacements-before-llm-commands}
 is @code{nil}.  Since version 0.9.0, @code{whisper-dvr-llm-process-region}
-never applies them, because it must leave the prose alone.
+never applies them, because it must leave the prose alone.  Since
+version 0.10.0, @code{whisper-dvr-llm-replace-and-parse-region} applies
+them and then adds the headings and index keys without rewriting.
 
 @section The Claude skill
 @cindex Claude skill
@@ -1003,6 +1067,12 @@ inserted.  The rejected result is in @file{*whisper-dvr-llm*}.  Repeated
 rejections usually mean Claude Code did not load the skill, so confirm
 that @file{~/.claude/skills/latex-parse-only/SKILL.md} exists or run
 @command{make install-skills}.
+
+The same message appears in the DVR workflow when
+@code{whisper-dvr-llm-keep-prose} is non-nil.  The transcript in your
+buffer then already has the text replacements, so
+@kbd{M-x whisper-dvr-llm-process-region} is the right command for the
+second try.
 
 @section Transcript contains earlier recordings
 @cindex earlier transcripts in the result

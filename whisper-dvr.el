@@ -5,7 +5,7 @@
 ;; URL: https://github.com/MooersLab/whisper-dvr
 ;; Keywords: multimedia, convenience
 ;; Package-Requires: ((emacs "27.1") (whisper "0.1"))
-;; Version: 0.9.0
+;; Version: 0.10.0
 
 ;;; Commentary:
 ;; This package provides functions to list, transcribe, and manage MP3 files
@@ -53,6 +53,16 @@
 ;; prose is shown in a separate buffer and the raw text is kept.  See
 ;; `whisper-dvr-llm-region-skill-name' and
 ;; `whisper-dvr-llm-region-verify'.
+;;
+;; Version 0.10.0 adds a path that fixes the words without rewriting
+;; the prose.  The text replacements run first, so contractions are
+;; expanded and misheard words are corrected by the table.  The
+;; latex-parse-only skill then adds the headings, the index keys, and
+;; the TODO list, and the word-for-word check guards the result.  The
+;; DVR workflow takes this path when `whisper-dvr-llm-keep-prose' is
+;; non-nil, which is the default.  The command
+;; `whisper-dvr-llm-replace-and-parse-region' does the same for any
+;; text in a buffer.
 
 ;;; Code:
 
@@ -233,6 +243,36 @@ argument to `whisper-dvr' inverts this setting for a single run.  Use
   :type 'boolean
   :group 'whisper-dvr-llm)
 
+(defcustom whisper-dvr-llm-keep-prose t
+  "If non-nil, LLM post-processing of a new transcript keeps your prose.
+The transcript first passes through the text replacements, which expand
+contractions and correct misheard words.  The LLM then runs the skill
+named by `whisper-dvr-llm-region-skill-name', which is latex-parse-only
+by default.  That skill adds \\subsubsection headings, \\index keys, and
+a TODO list but may not change a word.  When
+`whisper-dvr-llm-region-verify' is non-nil, a result whose words differ
+from the replaced transcript is rejected, the transcript stays in the
+buffer, and the recording stays on the DVR.
+
+When nil, the LLM runs the skill named by `whisper-dvr-llm-skill-name'
+instead.  The default there is transcript-parser, which corrects the
+grammar and rewrites the prose, and no check is made.
+
+This option covers `whisper-dvr' and an interactive call of
+`whisper-dvr-transcribe-file'.  The command
+`whisper-dvr-llm-process-file' always uses `whisper-dvr-llm-skill-name'."
+  :type 'boolean
+  :group 'whisper-dvr-llm)
+
+(defcustom whisper-dvr-llm-keep-prose-note
+  "The text has already passed through a table of text replacements, so the contractions are already expanded.  Leave any contraction that is still present as it is.  Keep LaTeX fragments such as \\emph{...} and $...$ exactly as written, and do not put a backslash before the characters inside them."
+  "Sentences added to the parse-only instructions after text replacements.
+They are sent when `whisper-dvr-llm-keep-prose' is non-nil and the
+replacements are active, and by
+`whisper-dvr-llm-replace-and-parse-region'."
+  :type 'string
+  :group 'whisper-dvr-llm)
+
 (defcustom whisper-dvr-llm-backend 'claude-code
   "The LLM or harness that runs the transcript-parser skill.
 The value is one of these symbols.
@@ -348,7 +388,7 @@ You may make only these changes.
 1. Insert a \\subsubsection{Title} line where each topic begins.  Topics are contiguous runs of the transcript, and the first line is a heading.
 2. Insert \\index{term} lines below each heading, one per line.
 3. Change whitespace.  Put each sentence on its own line and separate paragraphs with one blank line.  Never add punctuation.
-4. Escape %, &, #, _, and $ in the prose with a backslash.
+4. Escape %, &, #, _, and $ in the prose with a backslash.  Text that is already LaTeX, such as \\emph{...} or $...$, stays exactly as written.
 5. Append a TODO list at the very end, when the speaker named tasks, in the form
 \\begin{itemize}[label=\\unchecked]
 \\item Task in the speaker's own words.
@@ -835,7 +875,8 @@ is removed from the DVR after it has been processed successfully."
                            (not whisper-dvr-llm-postprocess)
                          whisper-dvr-llm-postprocess))
              (llm-armed (and want-llm (whisper-dvr--llm-arm selected-file))))
-        (whisper-dvr-replacements--arm selected-file llm-armed)
+        (whisper-dvr-replacements--arm
+         selected-file (whisper-dvr--llm-rewrites-prose-p llm-armed))
         (whisper-dvr--auto-delete-arm selected-file want-llm llm-armed))
       ;; Call whisper-run with the selected file
       (whisper-run selected-file))))
@@ -856,7 +897,8 @@ the DVR afterwards when `whisper-dvr-auto-delete-audio' is non-nil."
     (when (called-interactively-p 'interactive)
       (let* ((want-llm whisper-dvr-llm-postprocess)
              (llm-armed (and want-llm (whisper-dvr--llm-arm path))))
-        (whisper-dvr-replacements--arm path llm-armed)
+        (whisper-dvr-replacements--arm
+         path (whisper-dvr--llm-rewrites-prose-p llm-armed))
         (whisper-dvr--auto-delete-arm path want-llm llm-armed)))
     (whisper-run path)
     (run-hook-with-args 'whisper-dvr-transcribe-complete-hook
@@ -2935,6 +2977,32 @@ and ON-SUCCESS is not called."
          (set-marker mend nil)
          (signal (car err) (cdr err)))))))
 
+;;;; Parse-only settings shared by the DVR workflow and the region commands
+
+(defmacro whisper-dvr--llm-with-parse-only (note &rest body)
+  "Run BODY with the LLM settings of the parse-only skill.
+NOTE is the text about replacements that is added to the instructions,
+or the empty string for none.  The LLM request must be built inside
+BODY, because the settings end with it."
+  (declare (indent 1) (debug t))
+  `(let ((whisper-dvr-llm-skill-name whisper-dvr-llm-region-skill-name)
+         (whisper-dvr-llm-skill-file whisper-dvr-llm-region-skill-file)
+         (whisper-dvr-llm-default-instructions
+          whisper-dvr-llm-parse-only-default-instructions)
+         (whisper-dvr-replacements-llm-note ,note))
+     ,@body))
+
+(defun whisper-dvr--llm-region-check ()
+  "Return the word-for-word check, or nil when it is turned off."
+  (and whisper-dvr-llm-region-verify #'whisper-dvr-llm-parse-only-check))
+
+(defun whisper-dvr--llm-rewrites-prose-p (llm-armed)
+  "Return non-nil when the coming LLM step may rewrite the prose.
+LLM-ARMED is non-nil when LLM post-processing was set up.  Only an LLM
+that rewrites can resolve an ambiguous contraction such as I'd, so the
+text replacements leave those alone only in that case."
+  (and llm-armed (not whisper-dvr-llm-keep-prose)))
+
 ;;;; Integration with whisper.el
 
 (defun whisper-dvr--llm-arm (audio-file)
@@ -3002,7 +3070,20 @@ received the text."
   "Start post-processing for CAPTURED, a cons of (START . RAW).
 The current buffer is the one that received the raw transcript.
 ON-SUCCESS, when non-nil, is a function of no arguments called after
-the processed text has been delivered."
+the processed text has been delivered.  When
+`whisper-dvr-llm-keep-prose' is non-nil, the parse-only skill runs and
+its result is checked word for word against RAW."
+  (if whisper-dvr-llm-keep-prose
+      (whisper-dvr--llm-with-parse-only whisper-dvr-llm-keep-prose-note
+        (whisper-dvr--llm-dispatch-captured-1
+         captured on-success (whisper-dvr--llm-region-check)))
+    (whisper-dvr--llm-dispatch-captured-1 captured on-success nil)))
+
+(defun whisper-dvr--llm-dispatch-captured-1 (captured on-success check)
+  "Start post-processing for CAPTURED with the current LLM settings.
+CAPTURED and ON-SUCCESS are as in `whisper-dvr--llm-dispatch-captured'.
+CHECK is nil or a function of the raw text and the result that returns
+a string when the result must be rejected."
   (let* ((start (car captured))
          (raw (cdr captured))
          (len (length raw)))
@@ -3015,19 +3096,24 @@ the processed text has been delivered."
                (string= raw (buffer-substring-no-properties
                              start (+ start len))))
           (whisper-dvr--llm-process-region-async
-           (current-buffer) (marker-position start) (+ start len) on-success))
+           (current-buffer) (marker-position start) (+ start len)
+           on-success check))
          ;; Text sent to a separate transcription buffer.
          ((and (boundp 'whisper-insert-text-at-point)
                (not (symbol-value 'whisper-insert-text-at-point)))
           (whisper-dvr--llm-process-region-async
-           (current-buffer) (point-min) (point-max) on-success))
+           (current-buffer) (point-min) (point-max) on-success check))
          ;; The inserted text cannot be located, so show the result apart.
          (t
           (whisper-dvr-llm-process-text
            raw
            (lambda (result)
              (whisper-dvr--llm-show-in-buffer result)
-             (when on-success (funcall on-success))))))
+             (let ((problem (and check (funcall check raw result))))
+               (if problem
+                   (message "whisper-dvr: check the LLM result in %s, because %s"
+                            whisper-dvr-llm-output-buffer-name problem)
+                 (when on-success (funcall on-success))))))))
       (when (markerp start) (set-marker start nil)))))
 
 ;;;; Parse-only checking
@@ -3099,14 +3185,46 @@ accepted result is placed according to `whisper-dvr-llm-insert-method'."
    (if (use-region-p)
        (list (region-beginning) (region-end))
      (list (point-min) (point-max))))
-  (let ((whisper-dvr-llm-skill-name whisper-dvr-llm-region-skill-name)
-        (whisper-dvr-llm-skill-file whisper-dvr-llm-region-skill-file)
-        (whisper-dvr-llm-default-instructions
-         whisper-dvr-llm-parse-only-default-instructions)
-        (whisper-dvr-replacements-llm-note ""))
+  (whisper-dvr--llm-with-parse-only ""
     (whisper-dvr--llm-process-region-async
-     (current-buffer) beg end nil
-     (and whisper-dvr-llm-region-verify #'whisper-dvr-llm-parse-only-check))))
+     (current-buffer) beg end nil (whisper-dvr--llm-region-check))))
+
+;;;###autoload
+(defun whisper-dvr-llm-replace-and-parse-region (beg end)
+  "Fix the words between BEG and END with the table, then add structure.
+Without an active region the whole buffer is processed.  The command
+works in two steps.
+
+First, the text replacements are applied in the buffer.  They expand
+contractions and correct misheard words, exactly as
+`whisper-dvr-replacements-apply-region' does.  This step is one undo
+step, and it needs `whisper-dvr-replacements-file'.
+
+Second, the LLM runs the skill named by
+`whisper-dvr-llm-region-skill-name', which is latex-parse-only by
+default.  That skill adds \\subsubsection headings, \\index keys, and a
+TODO list but does not rewrite the prose.  When
+`whisper-dvr-llm-region-verify' is non-nil, a result whose words differ
+from the replaced text is rejected and shown in a separate buffer.  The
+replaced text then stays in the buffer.
+
+Return the number of replacements made."
+  (interactive
+   (if (use-region-p)
+       (list (region-beginning) (region-end))
+     (list (point-min) (point-max))))
+  (barf-if-buffer-read-only)
+  (let* ((mend (copy-marker end t))
+         (count (whisper-dvr-replacements--replace-text
+                 beg end (format "region of %s before the LLM" (buffer-name))))
+         (new-end (marker-position mend)))
+    (set-marker mend nil)
+    (deactivate-mark)
+    (let ((whisper-dvr-replacements-enabled t))
+      (whisper-dvr--llm-with-parse-only whisper-dvr-llm-keep-prose-note
+        (whisper-dvr--llm-process-region-async
+         (current-buffer) beg new-end nil (whisper-dvr--llm-region-check))))
+    count))
 
 ;;;###autoload
 (defun whisper-dvr-llm-process-file (file &optional open)

@@ -8,7 +8,7 @@ description: >
   transcript without editing it", "section my transcript but keep my
   words", "add subsubsections and index keys only", or "latex parse only".
   whisper-dvr calls it from M-x whisper-dvr-llm-process-region.
-version: 0.1.0
+version: 0.1.1
 ---
 
 # LaTeX Parse-Only Skill
@@ -56,7 +56,9 @@ You may make only these changes.
    text on one line. Never add punctuation to create a break.
 4. Escape the LaTeX special characters `%`, `&`, `#`, `_`, and `$` in
    the prose by putting a backslash before them, so `50%` becomes
-   `50\%`.
+   `50\%`. Text that is already LaTeX, such as `\emph{ab initio}` or
+   `$P2_{1}$`, stays exactly as written. whisper-dvr may have put it
+   there with its text replacements before calling you.
 5. Append a TODO list at the very end when the speaker mentioned tasks.
    Each item copies the speaker's own words for the task as closely as
    possible. Omit the list when there are no tasks.

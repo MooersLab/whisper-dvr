@@ -776,6 +776,9 @@ Also check that AppleDouble files and a space in the path cause no harm."
          (whisper-dvr-llm-region-skill-name "latex-parse-only")
          (whisper-dvr-llm-region-skill-file "/nonexistent/SKILL.md")
          (whisper-dvr-llm-region-verify t)
+         ;; The tests written before version 0.10.0 expect the rewriting
+         ;; skill in the DVR workflow.
+         (whisper-dvr-llm-keep-prose nil)
          (whisper-dvr-llm-claude-program "claude")
          (whisper-dvr-llm-claude-args '("--output-format" "text"))
          (whisper-dvr-llm-claude-embed-skill nil)
@@ -1818,6 +1821,196 @@ the insert hook in the current buffer."
   (should (string-match-p "latex-parse-only/SKILL.md"
                           (eval (car (get 'whisper-dvr-llm-region-skill-file
                                           'standard-value))))))
+
+;;; Keeping the prose: replacements, then the parse-only skill
+
+(defvar whisper-after-transcription-hook)
+
+(defmacro whisper-dvr-test--with-fixture-replacements (&rest body)
+  "Run BODY with the text replacements pointed at the shared fixture."
+  (declare (indent 0) (debug t))
+  `(let ((whisper-dvr-replacements-enabled t)
+         (whisper-dvr-replacements-file
+          (expand-file-name
+           "skills/voice-in-replacements/tests/fixture-replacements.csv"))
+         (whisper-dvr-replacements-extra-files nil)
+         (whisper-dvr-replacements-deny-file nil)
+         (whisper-dvr-replacements-log nil)
+         (whisper-dvr-replacements-log-file nil)
+         (whisper-dvr-replacements-skip-ambiguous 'when-llm)
+         (whisper-dvr-replacements-context t)
+         (whisper-dvr-replacements--cache nil))
+     ,@body))
+
+(ert-deftest whisper-dvr-test-llm-keep-prose-defaults ()
+  "Test that keeping the prose is the shipped default."
+  (should (eq (eval (car (get 'whisper-dvr-llm-keep-prose 'standard-value))) t))
+  (should (string-match-p
+           "text replacements"
+           (eval (car (get 'whisper-dvr-llm-keep-prose-note 'standard-value))))))
+
+(ert-deftest whisper-dvr-test-llm-keep-prose-rewrites-prose-p ()
+  "Test when the text replacements may leave contractions for the LLM."
+  (let ((whisper-dvr-llm-keep-prose t))
+    (should-not (whisper-dvr--llm-rewrites-prose-p t))
+    (should-not (whisper-dvr--llm-rewrites-prose-p nil)))
+  (let ((whisper-dvr-llm-keep-prose nil))
+    (should (whisper-dvr--llm-rewrites-prose-p t))
+    (should-not (whisper-dvr--llm-rewrites-prose-p nil))))
+
+(ert-deftest whisper-dvr-test-llm-keep-prose-expands-ambiguous-contractions ()
+  "Test that I'd is expanded by the table when the LLM may not edit."
+  (whisper-dvr-test--with-fixture-replacements
+    (let ((whisper-after-transcription-hook nil))
+      (cl-letf (((symbol-function 'whisper-dvr--current-whisper-input-p)
+                 (lambda (_f) t)))
+        (let ((whisper-dvr-llm-keep-prose t))
+          (whisper-dvr-replacements--arm
+           "/dvr/a.mp3" (whisper-dvr--llm-rewrites-prose-p t))
+          (with-temp-buffer
+            (insert "I'd like emax")
+            (run-hooks 'whisper-after-transcription-hook)
+            (should (equal (buffer-string) "I would like Emacs"))))
+        (let ((whisper-dvr-llm-keep-prose nil))
+          (whisper-dvr-replacements--arm
+           "/dvr/a.mp3" (whisper-dvr--llm-rewrites-prose-p t))
+          (with-temp-buffer
+            (insert "I'd like emax")
+            (run-hooks 'whisper-after-transcription-hook)
+            (should (equal (buffer-string) "I'd like Emacs"))))))))
+
+(ert-deftest whisper-dvr-test-llm-keep-prose-dispatch-uses-parse-only ()
+  "Test that the DVR workflow asks for the parse-only skill and the check."
+  (whisper-dvr-test--with-llm-defaults
+    (whisper-dvr-test--with-fixture-replacements
+      (let (seen-prompt seen-instructions seen-check)
+        (cl-letf (((symbol-function 'whisper-dvr--llm-process-region-async)
+                   (lambda (_buf _beg _end &optional _on-success check)
+                     (setq seen-prompt (whisper-dvr--llm-claude-prompt)
+                           seen-instructions (whisper-dvr--llm-instructions)
+                           seen-check check))))
+          (with-temp-buffer
+            (insert "raw text")
+            (let ((whisper-dvr-llm-keep-prose t))
+              (whisper-dvr--llm-dispatch-captured
+               (cons (copy-marker (point-min)) "raw text")))
+            (should (string-match-p "latex-parse-only skill" seen-prompt))
+            (should-not (string-match-p "transcript-parser" seen-prompt))
+            (should (string-match-p "Leave any contraction" seen-prompt))
+            (should (string-match-p "without editing it" seen-instructions))
+            (should (string-match-p "Leave any contraction" seen-instructions))
+            (should (eq seen-check #'whisper-dvr-llm-parse-only-check))
+            ;; The settings end with the call.
+            (should (equal whisper-dvr-llm-skill-name "transcript-parser"))
+            (let ((whisper-dvr-llm-keep-prose nil))
+              (whisper-dvr--llm-dispatch-captured
+               (cons (copy-marker (point-min)) "raw text")))
+            (should (string-match-p "transcript-parser skill" seen-prompt))
+            (should-not (string-match-p "Leave any contraction" seen-prompt))
+            (should-not seen-check)))))))
+
+(ert-deftest whisper-dvr-test-llm-keep-prose-dispatch-rejects-rewrite ()
+  "Test that a rewrite in the DVR workflow keeps the transcript and the audio."
+  (whisper-dvr-test--with-llm-defaults
+    (let ((whisper-dvr-llm-keep-prose t)
+          (whisper-dvr-llm-backend 'function)
+          (whisper-dvr-llm-output-buffer-name "*whisper-dvr-llm-test*")
+          (deleted nil))
+      (unwind-protect
+          (with-temp-buffer
+            (insert "we cannot stop")
+            (let ((whisper-dvr-llm-function
+                   (whisper-dvr-test--sync-function-backend
+                    (lambda (_text) "\\subsubsection{T}\nWe can not stop."))))
+              (whisper-dvr--llm-dispatch-captured
+               (cons (copy-marker (point-min)) "we cannot stop")
+               (lambda () (setq deleted t))))
+            (should (equal (buffer-string) "we cannot stop"))
+            (should-not deleted)
+            (let ((whisper-dvr-llm-function
+                   (whisper-dvr-test--sync-function-backend
+                    (lambda (text) (concat "\\subsubsection{T}\n" text)))))
+              (whisper-dvr--llm-dispatch-captured
+               (cons (copy-marker (point-min)) "we cannot stop")
+               (lambda () (setq deleted t))))
+            (should (equal (buffer-string) "\\subsubsection{T}\nwe cannot stop"))
+            (should deleted))
+        (when (get-buffer "*whisper-dvr-llm-test*")
+          (kill-buffer "*whisper-dvr-llm-test*"))))))
+
+(ert-deftest whisper-dvr-test-llm-replace-and-parse-region ()
+  "Test that the command fixes the words and then adds only structure."
+  (skip-unless (executable-find "sh"))
+  (whisper-dvr-test--with-llm-defaults
+    (whisper-dvr-test--with-fixture-replacements
+      (let ((whisper-dvr-llm-backend 'command)
+            (whisper-dvr-llm-command whisper-dvr-test--parse-only-echo))
+        (with-temp-buffer
+          (insert "keep this. I can't find the emax buffer and I'd like p21")
+          (should (= 4 (whisper-dvr-llm-replace-and-parse-region
+                        12 (point-max))))
+          (whisper-dvr-test--wait-for-jobs)
+          (should (equal (buffer-string)
+                         (concat "keep this. \\subsubsection{Topic}\n\\index{buffer}\n\n"
+                                 "I cannot find the Emacs buffer and "
+                                 "I would like $P2_{1}$"))))))))
+
+(ert-deftest whisper-dvr-test-llm-replace-and-parse-region-settings ()
+  "Test the skill, the note, the check, and the text sent by the command."
+  (whisper-dvr-test--with-llm-defaults
+    (whisper-dvr-test--with-fixture-replacements
+      (let ((whisper-dvr-replacements-enabled nil)
+            seen-prompt seen-check seen-text)
+        (cl-letf (((symbol-function 'whisper-dvr--llm-process-region-async)
+                   (lambda (_buf beg end &optional _on-success check)
+                     (setq seen-prompt (whisper-dvr--llm-claude-prompt)
+                           seen-check check
+                           seen-text (buffer-substring-no-properties beg end)))))
+          (with-temp-buffer
+            (insert "I can't stop")
+            (whisper-dvr-llm-replace-and-parse-region (point-min) (point-max))))
+        (should (string-match-p "latex-parse-only skill" seen-prompt))
+        (should (string-match-p "Leave any contraction" seen-prompt))
+        (should (eq seen-check #'whisper-dvr-llm-parse-only-check))
+        (should (equal seen-text "I cannot stop"))
+        (should (equal whisper-dvr-llm-skill-name "transcript-parser"))
+        (should-not whisper-dvr-replacements-enabled)))))
+
+(ert-deftest whisper-dvr-test-llm-replace-and-parse-region-rejects-rewrite ()
+  "Test that a rejected result leaves the replaced text in the buffer."
+  (whisper-dvr-test--with-llm-defaults
+    (whisper-dvr-test--with-fixture-replacements
+      (let ((whisper-dvr-llm-backend 'function)
+            (whisper-dvr-llm-function
+             (whisper-dvr-test--sync-function-backend
+              (lambda (_text) "\\subsubsection{T}\nI could not find it.")))
+            (whisper-dvr-llm-output-buffer-name "*whisper-dvr-llm-test*"))
+        (unwind-protect
+            (with-temp-buffer
+              (insert "I can't find it")
+              (whisper-dvr-llm-replace-and-parse-region (point-min) (point-max))
+              (should (equal (buffer-string) "I cannot find it"))
+              (should (string-match-p "could not"
+                                      (with-current-buffer "*whisper-dvr-llm-test*"
+                                        (buffer-string)))))
+          (when (get-buffer "*whisper-dvr-llm-test*")
+            (kill-buffer "*whisper-dvr-llm-test*")))))))
+
+(ert-deftest whisper-dvr-test-llm-replace-and-parse-region-needs-rules ()
+  "Test that the command stops before the LLM without a rule file."
+  (whisper-dvr-test--with-llm-defaults
+    (let ((whisper-dvr-replacements-file nil)
+          (whisper-dvr-replacements--cache nil)
+          (called nil))
+      (cl-letf (((symbol-function 'whisper-dvr--llm-process-region-async)
+                 (lambda (&rest _) (setq called t))))
+        (with-temp-buffer
+          (insert "I can't stop")
+          (should-error (whisper-dvr-llm-replace-and-parse-region
+                         (point-min) (point-max))
+                        :type 'user-error)
+          (should (equal (buffer-string) "I can't stop"))))
+      (should-not called))))
 
 (provide 'whisper-dvr-test)
 ;;; whisper-dvr-test.el ends here
