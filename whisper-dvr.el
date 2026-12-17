@@ -5,7 +5,7 @@
 ;; URL: https://github.com/MooersLab/whisper-dvr
 ;; Keywords: multimedia, convenience
 ;; Package-Requires: ((emacs "27.1") (whisper "0.1"))
-;; Version: 0.10.0
+;; Version: 0.11.0
 
 ;;; Commentary:
 ;; This package provides functions to list, transcribe, and manage MP3 files
@@ -63,6 +63,12 @@
 ;; non-nil, which is the default.  The command
 ;; `whisper-dvr-llm-replace-and-parse-region' does the same for any
 ;; text in a buffer.
+;;
+;; Version 0.11.0 keeps a copy of the transcript exactly as Whisper
+;; returned it.  The copy is taken before the text replacements and
+;; the LLM run, so it shows what each later stage changed.  See
+;; `whisper-dvr-raw-transcript' and the command
+;; `whisper-dvr-show-raw-transcript'.
 
 ;;; Code:
 
@@ -222,6 +228,46 @@ trash is emptied.  Choose `delete' to free the space at once."
   "Hook run after a processed recording was removed from the DVR.
 Each function receives the absolute path of the removed audio file."
   :type 'hook
+  :group 'whisper-dvr)
+
+;;; Raw transcript settings
+
+(defcustom whisper-dvr-raw-transcript 'buffer
+  "Where to keep a copy of the transcript exactly as Whisper returned it.
+The copy is taken before the text replacements and before the LLM run,
+so it can be compared with the processed text.  The value is one of
+these symbols.
+
+  nil       Keep no copy.
+  `buffer'  Add the copy to the buffer named by
+            `whisper-dvr-raw-transcript-buffer-name'.
+  `file'    Write the copy to a file in
+            `whisper-dvr-raw-transcript-directory'.
+  `both'    Do both.
+
+The option covers `whisper-dvr' and an interactive call of
+`whisper-dvr-transcribe-file'.  Use `whisper-dvr-show-raw-transcript'
+to see the buffer."
+  :type '(choice (const :tag "Keep no copy" nil)
+                 (const :tag "Buffer" buffer)
+                 (const :tag "File" file)
+                 (const :tag "Buffer and file" both))
+  :group 'whisper-dvr)
+
+(defcustom whisper-dvr-raw-transcript-buffer-name "*whisper-dvr-raw*"
+  "Name of the buffer that collects the raw Whisper transcripts.
+Each run adds a dated entry at the end, so earlier entries stay until
+the buffer is killed."
+  :type 'string
+  :group 'whisper-dvr)
+
+(defcustom whisper-dvr-raw-transcript-directory
+  (locate-user-emacs-file "whisper-dvr-raw/")
+  "Directory that receives the raw transcript files.
+It is created when needed.  Each file is named after the recording and
+the time of the run, for example 251217_0012-20261217-034500.raw.txt.
+The directory should not be on the DVR."
+  :type 'directory
   :group 'whisper-dvr)
 
 ;;; LLM post-processing settings
@@ -836,6 +882,95 @@ argument CHOOSE, pick the value from a list instead."
   (message "whisper-dvr automatic deletion of recordings: %s"
            (or whisper-dvr-auto-delete-audio "off")))
 
+;;; Raw transcript copy
+;;
+;; The copy works like the carbon under a typed page.  It is made at
+;; the moment the words arrive, before any editor touches them.
+
+(defvar whisper-dvr--raw-armed-file nil
+  "Audio file whose raw transcript will be copied when it arrives.")
+
+(defvar whisper-dvr--raw-last-file nil
+  "File that received the most recent raw transcript, or nil.")
+
+(defun whisper-dvr--raw-disarm ()
+  "Remove the raw transcript hook and clear the armed state."
+  (remove-hook 'whisper-after-transcription-hook #'whisper-dvr--raw-capture)
+  (setq whisper-dvr--raw-armed-file nil))
+
+(defun whisper-dvr--raw-arm (audio-file)
+  "Copy the coming raw transcript of AUDIO-FILE.
+The hook runs at depth -90, before the text replacements at depth 50
+and the LLM capture at depth 90.  Return non-nil when armed."
+  (whisper-dvr--raw-disarm)
+  (when whisper-dvr-raw-transcript
+    (setq whisper-dvr--raw-armed-file (expand-file-name audio-file))
+    (add-hook 'whisper-after-transcription-hook #'whisper-dvr--raw-capture -90)
+    t))
+
+(defun whisper-dvr--raw-file-name (audio-file time)
+  "Return the raw transcript file name for AUDIO-FILE at TIME."
+  (expand-file-name
+   (format "%s-%s.raw.txt"
+           (file-name-base audio-file)
+           (format-time-string "%Y%m%d-%H%M%S" time))
+   whisper-dvr-raw-transcript-directory))
+
+(defun whisper-dvr--raw-save (audio-file text)
+  "Keep TEXT, the raw transcript of AUDIO-FILE.
+The destination follows `whisper-dvr-raw-transcript'.  Return the file
+that was written, or nil when no file was written."
+  (let ((mode whisper-dvr-raw-transcript)
+        (time (current-time))
+        (file nil))
+    (when (memq mode '(buffer both))
+      (with-current-buffer
+          (get-buffer-create whisper-dvr-raw-transcript-buffer-name)
+        (let ((inhibit-read-only t))
+          (goto-char (point-max))
+          (unless (bobp) (insert "\n\n"))
+          (insert (format "==== %s  %s  (%d words) ====\n"
+                          (file-name-nondirectory audio-file)
+                          (format-time-string "%Y-%m-%d %H:%M:%S" time)
+                          (length (split-string text)))
+                  text))))
+    (when (memq mode '(file both))
+      (setq file (whisper-dvr--raw-file-name audio-file time))
+      (make-directory (file-name-directory file) t)
+      (let ((coding-system-for-write 'utf-8-unix))
+        (write-region text nil file nil 'silent))
+      (setq whisper-dvr--raw-last-file file))
+    file))
+
+(defun whisper-dvr--raw-capture ()
+  "Copy the raw transcript in the whisper output buffer.
+This function runs from `whisper-after-transcription-hook'.  A run for
+some other file is left alone, and a failure never stops the
+transcription."
+  (let ((file whisper-dvr--raw-armed-file))
+    (whisper-dvr--raw-disarm)
+    (when (whisper-dvr--current-whisper-input-p file)
+      (condition-case err
+          (whisper-dvr--raw-save
+           file (buffer-substring-no-properties (point-min) (point-max)))
+        (error
+         (message "whisper-dvr: raw transcript not kept: %s"
+                  (error-message-string err)))))))
+
+;;;###autoload
+(defun whisper-dvr-show-raw-transcript ()
+  "Show the raw Whisper transcripts kept in this session.
+The buffer is named by `whisper-dvr-raw-transcript-buffer-name'.  When
+it does not exist, visit the most recent raw transcript file instead."
+  (interactive)
+  (let ((buf (get-buffer whisper-dvr-raw-transcript-buffer-name)))
+    (cond
+     (buf (display-buffer buf))
+     ((and whisper-dvr--raw-last-file
+           (file-readable-p whisper-dvr--raw-last-file))
+      (find-file-other-window whisper-dvr--raw-last-file))
+     (t (user-error "No raw transcript has been kept in this session")))))
+
 ;;;###autoload
 (defun whisper-dvr (&optional toggle-llm)
   "List MP3 files from DVR and transcribe selected file with whisper.el.
@@ -848,7 +983,10 @@ processed LaTeX replaces it.  A prefix argument TOGGLE-LLM inverts
 `whisper-dvr-llm-postprocess' for this run only.
 
 When `whisper-dvr-auto-delete-audio' is non-nil, the selected recording
-is removed from the DVR after it has been processed successfully."
+is removed from the DVR after it has been processed successfully.
+
+When `whisper-dvr-raw-transcript' is non-nil, a copy of the transcript
+is kept exactly as Whisper returned it."
   (interactive "P")
   ;; Check if current buffer is writable
   (when buffer-read-only
@@ -875,6 +1013,7 @@ is removed from the DVR after it has been processed successfully."
                            (not whisper-dvr-llm-postprocess)
                          whisper-dvr-llm-postprocess))
              (llm-armed (and want-llm (whisper-dvr--llm-arm selected-file))))
+        (whisper-dvr--raw-arm selected-file)
         (whisper-dvr-replacements--arm
          selected-file (whisper-dvr--llm-rewrites-prose-p llm-armed))
         (whisper-dvr--auto-delete-arm selected-file want-llm llm-armed))
@@ -897,6 +1036,7 @@ the DVR afterwards when `whisper-dvr-auto-delete-audio' is non-nil."
     (when (called-interactively-p 'interactive)
       (let* ((want-llm whisper-dvr-llm-postprocess)
              (llm-armed (and want-llm (whisper-dvr--llm-arm path))))
+        (whisper-dvr--raw-arm path)
         (whisper-dvr-replacements--arm
          path (whisper-dvr--llm-rewrites-prose-p llm-armed))
         (whisper-dvr--auto-delete-arm path want-llm llm-armed)))

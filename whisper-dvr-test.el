@@ -2012,5 +2012,156 @@ the insert hook in the current buffer."
           (should (equal (buffer-string) "I can't stop"))))
       (should-not called))))
 
+;;; Raw transcript tests
+
+(defmacro whisper-dvr-test--with-raw (mode &rest body)
+  "Run BODY with raw transcript copies set to MODE in a scratch area.
+The variable `raw-dir' holds the directory for the raw files."
+  (declare (indent 1) (debug t))
+  `(let* ((raw-dir (file-name-as-directory
+                    (make-temp-file "whisper-dvr-raw" t)))
+          (whisper-dvr-raw-transcript ,mode)
+          (whisper-dvr-raw-transcript-directory raw-dir)
+          (whisper-dvr-raw-transcript-buffer-name " *whisper-dvr-raw-test*")
+          (whisper-dvr--raw-last-file nil)
+          (inhibit-message t))
+     (unwind-protect (progn ,@body)
+       (whisper-dvr--raw-disarm)
+       (when (get-buffer whisper-dvr-raw-transcript-buffer-name)
+         (kill-buffer whisper-dvr-raw-transcript-buffer-name))
+       (delete-directory raw-dir t))))
+
+(ert-deftest whisper-dvr-test-raw-default ()
+  "Test that the raw transcript goes to a buffer by default."
+  (should (eq (eval (car (get 'whisper-dvr-raw-transcript 'standard-value)))
+              'buffer)))
+
+(ert-deftest whisper-dvr-test-raw-arm-off ()
+  "Test that nothing is armed when the option is nil."
+  (whisper-dvr-test--with-raw nil
+    (should-not (whisper-dvr--raw-arm "/dvr/a.mp3"))
+    (should-not (memq #'whisper-dvr--raw-capture
+                      (default-value 'whisper-after-transcription-hook)))))
+
+(ert-deftest whisper-dvr-test-raw-buffer-keeps-transcript ()
+  "Test that the buffer receives the text and a header line."
+  (whisper-dvr-test--with-raw 'buffer
+    (with-temp-buffer
+      (should (whisper-dvr--raw-arm "/dvr/a.mp3"))
+      (whisper-dvr-test--simulate-whisper "/dvr/a.mp3" "I can't stay"))
+    (with-current-buffer whisper-dvr-raw-transcript-buffer-name
+      (should (string-match-p "\\`==== a\\.mp3  .*(3 words) ====\nI can't stay\\'"
+                              (buffer-string))))
+    (should-not (directory-files raw-dir nil "\\.raw\\.txt\\'"))
+    (should-not (memq #'whisper-dvr--raw-capture
+                      (default-value 'whisper-after-transcription-hook)))))
+
+(ert-deftest whisper-dvr-test-raw-buffer-accumulates ()
+  "Test that a second run adds an entry and keeps the first."
+  (whisper-dvr-test--with-raw 'buffer
+    (with-temp-buffer
+      (whisper-dvr--raw-arm "/dvr/a.mp3")
+      (whisper-dvr-test--simulate-whisper "/dvr/a.mp3" "first")
+      (whisper-dvr--raw-arm "/dvr/b.mp3")
+      (whisper-dvr-test--simulate-whisper "/dvr/b.mp3" "second"))
+    (with-current-buffer whisper-dvr-raw-transcript-buffer-name
+      (should (string-match-p "a\\.mp3[^z-a]*first[^z-a]*b\\.mp3[^z-a]*second"
+                              (buffer-string))))))
+
+(ert-deftest whisper-dvr-test-raw-file-written ()
+  "Test that the file mode writes the text and makes no buffer."
+  (whisper-dvr-test--with-raw 'file
+    (with-temp-buffer
+      (whisper-dvr--raw-arm "/dvr/a.mp3")
+      (whisper-dvr-test--simulate-whisper "/dvr/a.mp3" "spoken words"))
+    (let ((files (directory-files raw-dir t "\\`a-.*\\.raw\\.txt\\'")))
+      (should (= (length files) 1))
+      (should (equal whisper-dvr--raw-last-file (car files)))
+      (should (equal (with-temp-buffer
+                       (insert-file-contents (car files))
+                       (buffer-string))
+                     "spoken words")))
+    (should-not (get-buffer whisper-dvr-raw-transcript-buffer-name))))
+
+(ert-deftest whisper-dvr-test-raw-both ()
+  "Test that the value both fills the buffer and writes the file."
+  (whisper-dvr-test--with-raw 'both
+    (with-temp-buffer
+      (whisper-dvr--raw-arm "/dvr/a.mp3")
+      (whisper-dvr-test--simulate-whisper "/dvr/a.mp3" "spoken words"))
+    (should (get-buffer whisper-dvr-raw-transcript-buffer-name))
+    (should (= 1 (length (directory-files raw-dir nil "\\.raw\\.txt\\'"))))))
+
+(ert-deftest whisper-dvr-test-raw-ignores-unrelated-run ()
+  "Test that a dictation of another file is not copied."
+  (whisper-dvr-test--with-raw 'both
+    (with-temp-buffer
+      (whisper-dvr--raw-arm "/dvr/a.mp3")
+      (whisper-dvr-test--simulate-whisper "/tmp/other.mp3" "dictation"))
+    (should-not (get-buffer whisper-dvr-raw-transcript-buffer-name))
+    (should-not (directory-files raw-dir nil "\\.raw\\.txt\\'"))
+    (should-not whisper-dvr--raw-armed-file)))
+
+(ert-deftest whisper-dvr-test-raw-copy-precedes-replacements ()
+  "Test that the copy holds the text before the replacements change it."
+  (whisper-dvr-test--with-raw 'buffer
+    (let ((whisper-dvr-replacements-enabled t)
+          (whisper-dvr-replacements-file
+           (expand-file-name
+            "skills/voice-in-replacements/tests/fixture-replacements.csv"))
+          (whisper-dvr-replacements-extra-files nil)
+          (whisper-dvr-replacements-deny-file nil)
+          (whisper-dvr-replacements-log nil))
+      (unwind-protect
+          (with-temp-buffer
+            ;; Arm in the opposite order to show that depth decides.
+            (whisper-dvr-replacements--arm "/dvr/a.mp3" nil)
+            (whisper-dvr--raw-arm "/dvr/a.mp3")
+            (setq-default whisper--ffmpeg-input-file "/dvr/a.mp3")
+            (let (seen)
+              (with-temp-buffer
+                (insert "I can't stay")
+                (run-hooks 'whisper-after-transcription-hook)
+                (setq seen (buffer-string)))
+              (should (equal seen "I cannot stay"))))
+        (whisper-dvr-replacements--disarm)
+        (whisper-dvr-replacements-reload))
+      (with-current-buffer whisper-dvr-raw-transcript-buffer-name
+        (should (string-suffix-p "\nI can't stay" (buffer-string)))))))
+
+(ert-deftest whisper-dvr-test-raw-failure-does-not-stop-run ()
+  "Test that a write error is reported and the transcript survives."
+  (whisper-dvr-test--with-raw 'file
+    (cl-letf (((symbol-function 'write-region)
+               (lambda (&rest _) (error "Disk is full"))))
+      (with-temp-buffer
+        (whisper-dvr--raw-arm "/dvr/a.mp3")
+        (whisper-dvr-test--simulate-whisper "/dvr/a.mp3" "spoken words")
+        (should (equal (buffer-string) "spoken words"))))))
+
+(ert-deftest whisper-dvr-test-raw-whisper-dvr-arms ()
+  "Test that `whisper-dvr' arms the raw copy for the selected recording."
+  (whisper-dvr-test--with-llm-defaults
+    (let ((armed nil)
+          (whisper-dvr-directory "/test/dir"))
+      (cl-letf (((symbol-function 'whisper-dvr--list-audio-files)
+                 (lambda () '("/test/dir/a.mp3")))
+                ((symbol-function 'whisper-dvr--format-file-entry)
+                 (lambda (f) (file-name-nondirectory f)))
+                ((symbol-function 'completing-read) (lambda (&rest _) "a.mp3"))
+                ((symbol-function 'buffer-file-name) (lambda (&rest _) "/x.tex"))
+                ((symbol-function 'whisper-run) #'ignore)
+                ((symbol-function 'whisper-dvr--auto-delete-arm) #'ignore)
+                ((symbol-function 'whisper-dvr-replacements--arm) #'ignore)
+                ((symbol-function 'whisper-dvr--raw-arm)
+                 (lambda (f) (setq armed f))))
+        (whisper-dvr)
+        (should (equal armed "/test/dir/a.mp3"))))))
+
+(ert-deftest whisper-dvr-test-raw-show-without-transcript ()
+  "Test that the show command explains when nothing was kept."
+  (whisper-dvr-test--with-raw 'buffer
+    (should-error (whisper-dvr-show-raw-transcript) :type 'user-error)))
+
 (provide 'whisper-dvr-test)
 ;;; whisper-dvr-test.el ends here

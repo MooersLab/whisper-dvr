@@ -42,7 +42,9 @@ STUB = --eval "(add-to-list 'load-path \".\")" \
 
 .PHONY: all check test test-verbose test-llm test-auto-delete test-replacements \
         test-python test-single lint lint-checkdoc lint-package compile clean \
-        help install-deps info pdf html docs skill-data skill-zip install-skills
+        help install-deps info pdf html docs skill-data skill-zip install-skills test-raw
+
+
 
 all: compile test lint
 
@@ -119,6 +121,15 @@ test-auto-delete:
 	  $(LOAD_SRCS) \
 	  $(LOAD_TESTS) \
 	  --eval "(ert-run-tests-batch-and-exit \"^whisper-dvr-test-auto-delete-\")"
+
+## Run only the raw transcript tests
+test-raw:
+	@echo "Running raw transcript tests..."
+	$(BATCH) $(STUB)
+-l ert
+$(LOAD_SRCS)
+$(LOAD_TESTS)
+--eval "(ert-run-tests-batch-and-exit "^whisper-dvr-test-raw-")"
 
 ## Run only the text replacement tests, in Emacs Lisp and in Python
 test-replacements: test-python

@@ -7,7 +7,7 @@
 @c %**end of header
 
 @copying
-This manual is for whisper-dvr (version 0.10.0).
+This manual is for whisper-dvr (version 0.11.0).
 
 Copyright @copyright{} 2024-2026 Blaine Mooers.
 
@@ -51,6 +51,7 @@ whisper.el.
 * Installation::        How to install whisper-dvr
 * Configuration::       Configuring whisper-dvr
 * Usage::               How to use whisper-dvr
+* Raw Transcript::      Keeping the text as Whisper returned it
 * LLM Post-Processing:: Structuring transcripts with an LLM
 * Automatic Deletion::  Removing processed recordings from the DVR
 * Text Replacements::   Fixing misheard words and contractions
@@ -241,6 +242,68 @@ Turn automatic deletion of processed recordings on or off for the
 current session (@pxref{Automatic Deletion}).  With a prefix argument,
 pick the timing from a list.
 @end table
+
+@node Raw Transcript
+@chapter Keeping the Raw Whisper Transcript
+@cindex raw transcript
+@cindex comparing transcripts
+
+The text that reaches your buffer has usually passed through two
+editors.  The text replacements change words by rule, and the LLM then
+adds structure or rewrites the prose.  When the result looks wrong, you
+need the text exactly as Whisper returned it to tell which stage is at
+fault.  Since version 0.11.0, whisper-dvr keeps that copy.
+
+The copy works like the carbon under a typed page.  It is made at the
+moment the words arrive, before any editor touches them.
+
+By default, the copy goes to the buffer @file{*whisper-dvr-raw*}.  Each
+run adds an entry that begins with a header line, which gives the
+recording name, the time, and the word count.
+
+@example
+==== 251217_0012.mp3  2026-12-17 03:45:00  (1842 words) ====
+@end example
+
+@table @code
+@item whisper-dvr-show-raw-transcript
+@findex whisper-dvr-show-raw-transcript
+Show the buffer of raw transcripts.  When the buffer does not exist,
+visit the most recent raw transcript file instead.
+@end table
+
+To compare the raw text with the processed text, select the entry and
+the processed text in turn and run @kbd{M-x ediff-regions-wordwise}.
+
+The buffer lasts only as long as the Emacs session.  To keep the
+copies on disk as well, use the file mode.
+
+@lisp
+(setq whisper-dvr-raw-transcript 'both)
+(setq whisper-dvr-raw-transcript-directory "~/whisper-dvr-raw/")
+@end lisp
+
+A repeated phrase at the start of the raw copy, or a word count far
+below what you expect, points to Whisper and not to the LLM.
+
+@table @code
+@item whisper-dvr-raw-transcript
+@vindex whisper-dvr-raw-transcript
+Where the copy goes.  The value is @code{nil} for no copy,
+@code{buffer} (the default), @code{file}, or @code{both}.
+@item whisper-dvr-raw-transcript-buffer-name
+@vindex whisper-dvr-raw-transcript-buffer-name
+Name of the buffer that collects the raw transcripts.  The default is
+@code{"*whisper-dvr-raw*"}.
+@item whisper-dvr-raw-transcript-directory
+@vindex whisper-dvr-raw-transcript-directory
+Directory for the @file{.raw.txt} files.  The default is
+@file{whisper-dvr-raw/} in your Emacs directory.  It is created when
+needed and should not be on the DVR.
+@end table
+
+The option covers @code{whisper-dvr} and an interactive call of
+@code{whisper-dvr-transcribe-file}.
 
 @node LLM Post-Processing
 @chapter LLM Post-Processing

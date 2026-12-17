@@ -1,7 +1,7 @@
-This is whisper-dvr.info, produced by makeinfo version 7.3 from
+This is whisper-dvr.info, produced by makeinfo version 7.1 from
 whisper-dvr.texi.
 
-This manual is for whisper-dvr (version 0.10.0).
+This manual is for whisper-dvr (version 0.11.0).
 
    Copyright © 2024-2026 Blaine Mooers.
 
@@ -24,7 +24,7 @@ whisper-dvr
 whisper-dvr is an Emacs package that provides a convenient interface for
 transcribing audio files from a digital voice recorder using whisper.el.
 
-   This manual is for whisper-dvr (version 0.10.0).
+   This manual is for whisper-dvr (version 0.11.0).
 
    Copyright © 2024-2026 Blaine Mooers.
 
@@ -40,6 +40,7 @@ transcribing audio files from a digital voice recorder using whisper.el.
 * Installation::        How to install whisper-dvr
 * Configuration::       Configuring whisper-dvr
 * Usage::               How to use whisper-dvr
+* Raw Transcript::      Keeping the text as Whisper returned it
 * LLM Post-Processing:: Structuring transcripts with an LLM
 * Automatic Deletion::  Removing processed recordings from the DVR
 * Text Replacements::   Fixing misheard words and contractions
@@ -118,7 +119,7 @@ Basic configuration:
    Set the directory to match where your DVR mounts on your system.
 
 
-File: whisper-dvr.info,  Node: Usage,  Next: LLM Post-Processing,  Prev: Configuration,  Up: Top
+File: whisper-dvr.info,  Node: Usage,  Next: Raw Transcript,  Prev: Configuration,  Up: Top
 
 4 Usage
 *******
@@ -194,9 +195,60 @@ command can be run before the recorder is plugged in.
      argument, pick the timing from a list.
 
 
-File: whisper-dvr.info,  Node: LLM Post-Processing,  Next: Automatic Deletion,  Prev: Usage,  Up: Top
+File: whisper-dvr.info,  Node: Raw Transcript,  Next: LLM Post-Processing,  Prev: Usage,  Up: Top
 
-5 LLM Post-Processing
+5 Keeping the Raw Whisper Transcript
+************************************
+
+The text that reaches your buffer has usually passed through two
+editors.  The text replacements change words by rule, and the LLM then
+adds structure or rewrites the prose.  When the result looks wrong, you
+need the text exactly as Whisper returned it to tell which stage is at
+fault.  Since version 0.11.0, whisper-dvr keeps that copy.
+
+   The copy works like the carbon under a typed page.  It is made at the
+moment the words arrive, before any editor touches them.
+
+   By default, the copy goes to the buffer ‘*whisper-dvr-raw*’.  Each
+run adds an entry that begins with a header line, which gives the
+recording name, the time, and the word count.
+
+     ==== 251217_0012.mp3  2026-12-17 03:45:00  (1842 words) ====
+
+‘whisper-dvr-show-raw-transcript’
+     Show the buffer of raw transcripts.  When the buffer does not
+     exist, visit the most recent raw transcript file instead.
+
+   To compare the raw text with the processed text, select the entry and
+the processed text in turn and run ‘M-x ediff-regions-wordwise’.
+
+   The buffer lasts only as long as the Emacs session.  To keep the
+copies on disk as well, use the file mode.
+
+     (setq whisper-dvr-raw-transcript 'both)
+     (setq whisper-dvr-raw-transcript-directory "~/whisper-dvr-raw/")
+
+   A repeated phrase at the start of the raw copy, or a word count far
+below what you expect, points to Whisper and not to the LLM.
+
+‘whisper-dvr-raw-transcript’
+     Where the copy goes.  The value is ‘nil’ for no copy, ‘buffer’ (the
+     default), ‘file’, or ‘both’.
+‘whisper-dvr-raw-transcript-buffer-name’
+     Name of the buffer that collects the raw transcripts.  The default
+     is ‘"*whisper-dvr-raw*"’.
+‘whisper-dvr-raw-transcript-directory’
+     Directory for the ‘.raw.txt’ files.  The default is
+     ‘whisper-dvr-raw/’ in your Emacs directory.  It is created when
+     needed and should not be on the DVR.
+
+   The option covers ‘whisper-dvr’ and an interactive call of
+‘whisper-dvr-transcribe-file’.
+
+
+File: whisper-dvr.info,  Node: LLM Post-Processing,  Next: Automatic Deletion,  Prev: Raw Transcript,  Up: Top
+
+6 LLM Post-Processing
 *********************
 
 whisper.el returns a raw transcript.  When ‘whisper-dvr-llm-postprocess’
@@ -218,7 +270,7 @@ the TODO list.  See the section on keeping your prose in the DVR
 workflow, below.  Set ‘whisper-dvr-llm-keep-prose’ to ‘nil’ to get the
 rewriting editor described above.
 
-5.1 How it works
+6.1 How it works
 ================
 
   1. ‘whisper-dvr’ transcribes the selected recording, and whisper.el
@@ -236,7 +288,7 @@ working, the result is inserted after it instead of replacing it.
    A prefix argument to ‘whisper-dvr’ inverts
 ‘whisper-dvr-llm-postprocess’ for one run.
 
-5.2 Keeping earlier transcripts out of the result
+6.2 Keeping earlier transcripts out of the result
 =================================================
 
 Each recording should be parsed by itself.  Three features of Claude
@@ -330,7 +382,7 @@ its auto memory.  Notes that were saved before the change stay on disk
 but are no longer loaded.  Delete them from the ‘memory’ folder of the
 matching project if you want them gone.
 
-5.3 Choosing the model or harness
+6.3 Choosing the model or harness
 =================================
 
 ‘claude-code’
@@ -369,7 +421,7 @@ matching project if you want them gone.
      (setq whisper-dvr-llm-backend 'anthropic
            whisper-dvr-llm-model "claude-sonnet-5-5")
 
-5.4 LLM commands
+6.4 LLM commands
 ================
 
 ‘whisper-dvr-toggle-llm-postprocess’
@@ -408,7 +460,7 @@ matching project if you want them gone.
      each LLM run.  Claude Code writes many of its errors to standard
      output, so check here when a failure message is unclear.
 
-5.5 Parsing a region without rewriting it
+6.5 Parsing a region without rewriting it
 =========================================
 
 The transcript-parser skill corrects grammar and expands contractions,
@@ -439,7 +491,7 @@ copies ‘skills/latex-parse-only’ to ‘~/.claude/skills/latex-parse-only’.
 ‘whisper-dvr-llm-region-skill-file’ at that skill, and set
 ‘whisper-dvr-llm-region-verify’ to ‘nil’.
 
-5.6 Keeping your prose in the DVR workflow
+6.6 Keeping your prose in the DVR workflow
 ==========================================
 
 The transcript-parser skill edits heavily.  Since version 0.10.0, the
@@ -468,7 +520,7 @@ three stages on text that is already in a buffer.
 ‘whisper-dvr-llm-keep-prose’ to ‘nil’.  The command
 ‘whisper-dvr-llm-process-file’ is not affected by the option.
 
-5.7 LLM settings
+6.7 LLM settings
 ================
 
 ‘whisper-dvr-llm-postprocess’
@@ -590,7 +642,7 @@ three stages on text that is already in a buffer.
 
 File: whisper-dvr.info,  Node: Automatic Deletion,  Next: Text Replacements,  Prev: LLM Post-Processing,  Up: Top
 
-6 Automatic Deletion
+7 Automatic Deletion
 ********************
 
 Without this feature a session ends with three steps.  You transcribe
@@ -608,7 +660,7 @@ does not, the last chapter is the raw transcript.
      ;; Free the space on the recorder at once.
      (setq whisper-dvr-auto-delete-method 'delete)
 
-6.1 When the recording is removed
+7.1 When the recording is removed
 =================================
 
 ‘nil’
@@ -625,7 +677,7 @@ does not, the last chapter is the raw transcript.
      The recording is removed as soon as whisper.el inserts a non-empty
      raw transcript, even when the LLM fails later.
 
-6.2 Safety rules
+7.2 Safety rules
 ================
 
    • Only files inside a DVR location are removed.  These locations are
@@ -640,7 +692,7 @@ does not, the last chapter is the raw transcript.
      ‘whisper-dvr-transcribe-file’ delete files.  Batch and automatic
      transcription do not.
 
-6.3 Deletion settings
+7.3 Deletion settings
 =====================
 
 ‘whisper-dvr-auto-delete-audio’
@@ -660,7 +712,7 @@ does not, the last chapter is the raw transcript.
 
 File: whisper-dvr.info,  Node: Text Replacements,  Next: Customization,  Prev: Automatic Deletion,  Up: Top
 
-7 Text Replacements
+8 Text Replacements
 *******************
 
 Speech recognition makes the same mistakes again and again.  It writes
@@ -676,7 +728,7 @@ proofreader reads one word at a time, tries the longest phrase in the
 book first, and never rereads a correction, so one replacement cannot
 set off another.  Whitespace and the punctuation around words are kept.
 
-7.1 Tiers
+8.1 Tiers
 =========
 
 A Voice-In table mixes corrections with dictation commands.  A command
@@ -704,7 +756,7 @@ corrections whose trigger is an ordinary word, such as ‘may’.  The
 script ‘audit_rules.py’ in the Claude skill proposes this list from
 English word frequencies, and ‘make skill-data’ runs it.
 
-7.2 Contractions
+8.2 Contractions
 ================
 
 When ‘whisper-dvr-replacements-context’ is non-nil, a contraction that
@@ -726,7 +778,7 @@ overrides an earlier one, and its header line is skipped.
                    (concat data "whisper-extra.csv"))
              whisper-dvr-replacements-deny-file (concat data "deny.txt")))
 
-7.3 Replacement commands
+8.3 Replacement commands
 ========================
 
 These commands work on any text, not only on DVR transcripts.  Each
@@ -761,7 +813,7 @@ applies them, because it must leave the prose alone.  Since version
 0.10.0, ‘whisper-dvr-llm-replace-and-parse-region’ applies them and then
 adds the headings and index keys without rewriting.
 
-7.4 The Claude skill
+8.4 The Claude skill
 ====================
 
 The folder ‘skills/voice-in-replacements’ holds a Claude skill with a
@@ -769,7 +821,7 @@ Python copy of the same engine, for text that never passes through
 Emacs.  ‘make skill-zip’ packages it.  Both engines pass the cases in
 ‘tests/replacement-cases.tsv’ of the skill.
 
-7.5 Replacement settings
+8.5 Replacement settings
 ========================
 
 ‘whisper-dvr-replacements-enabled’
@@ -816,10 +868,10 @@ Emacs.  ‘make skill-zip’ packages it.  Both engines pass the cases in
 
 File: whisper-dvr.info,  Node: Customization,  Next: Troubleshooting,  Prev: Text Replacements,  Up: Top
 
-8 Customization
+9 Customization
 ***************
 
-8.1 whisper-dvr-directory
+9.1 whisper-dvr-directory
 =========================
 
 The directory path where your DVR stores recordings.
@@ -828,7 +880,7 @@ The directory path where your DVR stores recordings.
 
      (setq whisper-dvr-directory "/your/dvr/path")
 
-8.2 whisper-dvr-sd-card-directory
+9.2 whisper-dvr-sd-card-directory
 =================================
 
 The directory path where the removable SD card stores recordings.
@@ -838,7 +890,7 @@ The directory path where the removable SD card stores recordings.
      (setq whisper-dvr-sd-card-directory
            "/Volumes/MEMORY CARD/private/SONY/REC_FILE/FOLDER01")
 
-8.3 whisper-dvr-internal-memory-directory
+9.3 whisper-dvr-internal-memory-directory
 =========================================
 
 The directory path where the recorder's built-in memory stores
@@ -849,7 +901,7 @@ recordings.
      (setq whisper-dvr-internal-memory-directory
            "/Volumes/IC RECORDER/REC_FILE/FOLDER01")
 
-8.4 whisper-dvr-file-extensions
+9.4 whisper-dvr-file-extensions
 ===============================
 
 List of audio file extensions to include when listing files.
@@ -861,11 +913,11 @@ List of audio file extensions to include when listing files.
 
 File: whisper-dvr.info,  Node: Troubleshooting,  Next: Contributing,  Prev: Customization,  Up: Top
 
-9 Troubleshooting
-*****************
+10 Troubleshooting
+******************
 
-9.1 LLM post-processing skipped or failed
-=========================================
+10.1 LLM post-processing skipped or failed
+==========================================
 
 A warning that LLM post-processing was skipped means Emacs could not
 find ‘claude’, ‘curl’, or the configured command.  Set
@@ -882,8 +934,8 @@ no MCP server is loaded.  If your init file sets
 ‘whisper-dvr-llm-claude-args’, add that flag to your value.  Run ‘M-x
 whisper-dvr-llm-process-region’ on the raw text to try again.
 
-9.2 Region result rejected
-==========================
+10.2 Region result rejected
+===========================
 
 The message ‘raw text kept because the prose changed at word N’ means
 the model edited, dropped, or added prose, so the result was not
@@ -897,8 +949,8 @@ install-skills’.
 then already has the text replacements, so ‘M-x
 whisper-dvr-llm-process-region’ is the right command for the second try.
 
-9.3 Transcript contains earlier recordings
-==========================================
+10.3 Transcript contains earlier recordings
+===========================================
 
 The inserted text holds material from recordings that were transcribed
 earlier in the same Emacs session.  Find out first where the old text
@@ -981,24 +1033,24 @@ you run an older version, apply the settings in the section "Keeping
 earlier transcripts out of the result" of the chapter on LLM
 post-processing.
 
-9.4 DVR directory does not exist
-================================
+10.4 DVR directory does not exist
+=================================
 
 Ensure your DVR is connected and mounted.  Check the mount path with:
 
      ls /Volumes/  # macOS
      ls /media/    # Linux
 
-9.5 No audio files found
-========================
+10.5 No audio files found
+=========================
 
 Verify that:
    • The directory path is correct
    • The directory contains files with supported extensions
    • File permissions allow reading
 
-9.6 Transcription starts recording instead of transcribing
-==========================================================
+10.6 Transcription starts recording instead of transcribing
+===========================================================
 
 This was a bug in versions prior to 0.2.0.  The issue occurred because
 ‘whisper-file’ in whisper.el changed from accepting a file path argument
@@ -1010,7 +1062,7 @@ with the file path directly.
 
 File: whisper-dvr.info,  Node: Contributing,  Next: License,  Prev: Troubleshooting,  Up: Top
 
-10 Contributing
+11 Contributing
 ***************
 
 Contributions are welcome!
@@ -1024,7 +1076,7 @@ Contributions are welcome!
 
 File: whisper-dvr.info,  Node: License,  Next: Index,  Prev: Contributing,  Up: Top
 
-11 License
+12 License
 **********
 
 whisper-dvr is free software: you can redistribute it and/or modify it
@@ -1049,6 +1101,7 @@ Concept Index
 * backends, LLM:                         LLM Post-Processing. (line 140)
 * Claude skill:                          Text Replacements.   (line 107)
 * commands:                              Usage.               (line  48)
+* comparing transcripts:                 Raw Transcript.      (line   6)
 * configuration:                         Configuration.       (line   6)
 * contractions:                          Text Replacements.   (line   6)
 * contractions, context:                 Text Replacements.   (line  50)
@@ -1081,12 +1134,13 @@ Concept Index
 * parse-only check:                      LLM Post-Processing. (line 218)
 * parse-only, DVR workflow:              LLM Post-Processing. (line 249)
 * perspective.el:                        Troubleshooting.     (line  42)
+* raw transcript:                        Raw Transcript.      (line   6)
 * SD card:                               Usage.               (line  29)
 * session manager, frame parameters:     Troubleshooting.     (line  42)
 * text replacements:                     Text Replacements.   (line   6)
 * tiers, replacement:                    Text Replacements.   (line  22)
 * transcript-parser skill:               LLM Post-Processing. (line   6)
-* troubleshooting:                       Troubleshooting.     (line   6)
+* troubleshooting:                       Troubleshooting.     (line   5)
 * usage, basic:                          Usage.               (line   9)
 * Voice-In Plus:                         Text Replacements.   (line   6)
 * whisper-file, API change:              Troubleshooting.     (line 142)
@@ -1119,6 +1173,7 @@ Function Index
 * whisper-dvr-set-directory-to-internal-memory <1>: Usage.    (line  63)
 * whisper-dvr-set-directory-to-sd-card:  Usage.               (line  29)
 * whisper-dvr-set-directory-to-sd-card <1>: Usage.            (line  59)
+* whisper-dvr-show-raw-transcript:       Raw Transcript.      (line  22)
 * whisper-dvr-toggle-auto-delete:        Usage.               (line  72)
 * whisper-dvr-toggle-llm-postprocess:    LLM Post-Processing. (line 180)
 * whisper-dvr-transcribe-file:           Usage.               (line  67)
@@ -1167,6 +1222,9 @@ Variable Index
 * whisper-dvr-llm-temperature:           LLM Post-Processing. (line 381)
 * whisper-dvr-llm-timeout:               LLM Post-Processing. (line 375)
 * whisper-dvr-llm-wait-message:          LLM Post-Processing. (line 387)
+* whisper-dvr-raw-transcript:            Raw Transcript.      (line  38)
+* whisper-dvr-raw-transcript-buffer-name: Raw Transcript.     (line  41)
+* whisper-dvr-raw-transcript-directory:  Raw Transcript.      (line  44)
 * whisper-dvr-replacements-before-llm-commands: Text Replacements.
                                                               (line 144)
 * whisper-dvr-replacements-context:      Text Replacements.   (line 131)
@@ -1187,26 +1245,27 @@ Variable Index
 * whisper-dvr-replacements-tiers:        Text Replacements.   (line 128)
 * whisper-dvr-sd-card-directory:         Customization.       (line  18)
 
+
 
 Tag Table:
 Node: Top621
-Node: Introduction1888
-Node: Installation2773
-Node: Configuration3420
-Node: Usage3765
-Node: LLM Post-Processing6419
-Node: Automatic Deletion23304
-Node: Text Replacements26190
-Node: Customization32453
-Node: Troubleshooting33689
-Node: Contributing40136
-Node: License40441
-Node: Index40791
+Node: Introduction1952
+Node: Installation2837
+Node: Configuration3484
+Node: Usage3829
+Node: Raw Transcript6478
+Node: LLM Post-Processing8681
+Node: Automatic Deletion25575
+Node: Text Replacements28461
+Node: Customization34724
+Node: Troubleshooting35960
+Node: Contributing42421
+Node: License42726
+Node: Index43076
 
 End Tag Table
 
 
 Local Variables:
 coding: utf-8
-Info-documentlanguage: en
 End:

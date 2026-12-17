@@ -40,6 +40,7 @@ It reduces friction when transcribing multiple audio files daily, such as those 
 - [Usage](#usage)
   - [Tutorial: Basic Transcription Workflow](#tutorial-basic-transcription-workflow)
   - [Tutorial: Batch Processing Multiple Recordings](#tutorial-batch-processing-multiple-recordings)
+- [Keeping the Raw Whisper Transcript](#keeping-the-raw-whisper-transcript)
 - [LLM Post-Processing](#llm-post-processing)
   - [Tutorial: Turning on post-processing with Claude Code](#tutorial-turning-on-post-processing-with-claude-code)
   - [Keeping earlier transcripts out of the result](#keeping-earlier-transcripts-out-of-the-result)
@@ -391,6 +392,44 @@ C-x )
 ```
 C-x e e e  ;; Run macro multiple times
 ```
+
+## Keeping the Raw Whisper Transcript
+
+The text that reaches your buffer has usually passed through two editors.
+The text replacements change words by rule, and the LLM then adds structure or rewrites the prose.
+When the result looks wrong, you need the text exactly as Whisper returned it to tell which stage is at fault.
+Version 0.11.0 keeps that copy for you.
+
+The copy works like the carbon under a typed page.
+It is made at the moment the words arrive, before any editor touches them.
+
+By default, the copy goes to the buffer `*whisper-dvr-raw*`.
+Each run adds an entry that begins with a header line, which gives the recording name, the time, and the word count.
+
+```
+==== 251217_0012.mp3  2026-12-17 03:45:00  (1842 words) ====
+```
+
+Run `M-x whisper-dvr-show-raw-transcript` to see the buffer.
+To compare the raw text with the processed text, select the entry and the processed text in turn and run `M-x ediff-regions-wordwise`.
+
+The buffer lasts only as long as the Emacs session.
+To keep the copies on disk as well, use the file mode.
+
+```elisp
+(setq whisper-dvr-raw-transcript 'both)
+(setq whisper-dvr-raw-transcript-directory "~/whisper-dvr-raw/")
+```
+
+A repeated phrase at the start of the raw copy, or a word count far below what you expect, points to Whisper and not to the LLM.
+
+| Variable | Default | Purpose |
+|----------|---------|---------|
+| `whisper-dvr-raw-transcript` | `buffer` | `nil`, `buffer`, `file`, or `both` |
+| `whisper-dvr-raw-transcript-buffer-name` | `"*whisper-dvr-raw*"` | Buffer that collects the raw transcripts |
+| `whisper-dvr-raw-transcript-directory` | `whisper-dvr-raw/` in your Emacs directory | Directory for the `.raw.txt` files |
+
+The option covers `whisper-dvr` and an interactive call of `whisper-dvr-transcribe-file`.
 
 ## LLM Post-Processing
 
@@ -852,6 +891,7 @@ Both engines pass the cases in `skills/voice-in-replacements/tests/replacement-c
 | `whisper-dvr-set-directory-to-internal-memory` | Reset the DVR directory to the built-in memory |
 | `whisper-dvr-transcribe-file` | Transcribe one audio file without the selection menu |
 | `whisper-dvr-clear-all-files` | Remove every audio file from the DVR (trash by default) |
+| `whisper-dvr-show-raw-transcript` | Show the transcripts exactly as Whisper returned them |
 | `whisper-dvr-toggle-auto-delete` | Turn automatic deletion of processed recordings on or off |
 | `whisper-dvr-toggle-llm-postprocess` | Turn LLM post-processing of new transcripts on or off |
 | `whisper-dvr-llm-select-backend` | Choose the LLM backend and model for this session |
@@ -988,6 +1028,9 @@ make test-llm
 
 # Run only the automatic deletion tests
 make test-auto-delete
+
+# Run only the raw transcript tests
+make test-raw
 
 # Run the text replacement tests in Emacs Lisp and in Python
 make test-replacements
@@ -1280,6 +1323,7 @@ I intend to do so soon.
 | Version 0.8.2 | Added `--strict-mcp-config` to the default `whisper-dvr-llm-claude-args`, so a Claude Code job loads no MCP servers. A server with a tool schema that the API rejects no longer makes the job fail with an HTTP 400 error, and a file system server can no longer read older transcripts. Added one ERT test and a troubleshooting entry. | 11/17/2026 |
 | Version 0.9.0 | `whisper-dvr-llm-process-region` now runs the new latex-parse-only skill, which divides the text into `\subsubsection` blocks by topic and adds `\index` keys and a TODO list without rewriting the prose. The command no longer applies the text replacements first, and a new word-for-word check rejects any result that changed, dropped, or invented prose, keeping the raw text in place. New options `whisper-dvr-llm-region-skill-name`, `whisper-dvr-llm-region-skill-file`, `whisper-dvr-llm-parse-only-default-instructions`, and `whisper-dvr-llm-region-verify`, and a new `make install-skills` target. The suite grew from 132 tests to 141. | 12/2/2026 |
 | Version 0.10.0 | Added a path that fixes the words by rule and keeps the prose. With the new option `whisper-dvr-llm-keep-prose`, which is on by default, the DVR workflow runs the text replacements, then the latex-parse-only skill, then the word-for-word check, and a rejected result keeps the transcript and the recording. Ambiguous contractions are expanded by the table on this path. The new command `whisper-dvr-llm-replace-and-parse-region` does the same for text in a buffer. The new option `whisper-dvr-llm-keep-prose-note` tells the model to leave replaced text and LaTeX fragments alone. Set `whisper-dvr-llm-keep-prose` to nil for the transcript-parser behavior of version 0.9.0. The suite grew from 141 tests to 150. | 12/10/2026 |
+| Version 0.11.0 | Added a copy of the transcript exactly as Whisper returned it, taken before the text replacements and the LLM run, so that the stages can be compared. The new option `whisper-dvr-raw-transcript` sends the copy to the buffer `*whisper-dvr-raw*` by default, to a file, or to both. New options `whisper-dvr-raw-transcript-buffer-name` and `whisper-dvr-raw-transcript-directory`, the new command `whisper-dvr-show-raw-transcript`, and a new `make test-raw` target. The suite grew from 150 tests to 161. | 12/17/2026 |
 
 ## Sources of funding
 
