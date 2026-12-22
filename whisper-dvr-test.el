@@ -804,6 +804,7 @@ Also check that AppleDouble files and a space in the path cause no harm."
      (unwind-protect (progn ,@body)
        (when whisper-dvr--llm-progress-timer
          (cancel-timer whisper-dvr--llm-progress-timer))
+       (whisper-dvr--llm-progress-window-hide)
        (whisper-dvr--llm-disarm))))
 
 (defun whisper-dvr-test--sync-function-backend (transform)
@@ -1848,6 +1849,94 @@ ESTIMATE is the number of seconds the run is expected to take."
         (should-error (whisper-dvr-llm-process-text "raw" #'ignore)
                       :type 'user-error)
         (should (equal (default-value 'mode-line-format) '("%b")))))))
+
+(ert-deftest whisper-dvr-test-llm-progress-position-window ()
+  "Test that the window position shows a one-line buffer and removes it."
+  (whisper-dvr-test--with-llm-progress
+    (whisper-dvr-test--with-default-mode-line '("%b")
+      (let* ((pending nil)
+             (whisper-dvr-llm-progress-position 'window)
+             (whisper-dvr-llm-backend 'function)
+             (whisper-dvr-llm-function
+              (lambda (_instructions _text callback _errback)
+                (setq pending callback))))
+        (whisper-dvr-llm-process-text "raw" #'ignore)
+        (let* ((buffer (get-buffer whisper-dvr--llm-progress-buffer-name))
+               (window (and buffer (get-buffer-window buffer))))
+          (should (buffer-live-p buffer))
+          (should (window-live-p window))
+          (should (eq (window-parameter window 'window-side) 'bottom))
+          (should (window-parameter window 'no-other-window))
+          (should (string-match-p "\\` LLM . \\[[.#]+\\] 0% about"
+                                  (with-current-buffer buffer (buffer-string))))
+          (should-not (buffer-local-value 'mode-line-format buffer)))
+        ;; The mode line is left alone.
+        (should-not global-mode-string)
+        (should (equal (default-value 'mode-line-format) '("%b")))
+        (funcall pending "done")
+        (should-not (get-buffer whisper-dvr--llm-progress-buffer-name))))))
+
+(ert-deftest whisper-dvr-test-llm-progress-position-window-updates ()
+  "Test that each tick rewrites the text in the progress window."
+  (whisper-dvr-test--with-llm-progress
+    (let ((whisper-dvr-llm-progress-position 'window)
+          (whisper-dvr-llm-backend 'function)
+          (whisper-dvr-llm-function #'ignore))
+      (whisper-dvr-llm-process-text (make-string 500 ?a) #'ignore)
+      ;; 500 characters are estimated at 24 seconds, so 12 seconds is half.
+      (setf (whisper-dvr--llm-progress-item-start
+             (car whisper-dvr--llm-progress-items))
+            (- (float-time) 12.2))
+      (whisper-dvr--llm-progress-tick)
+      (should (string-match-p
+               "50% about 0:12 left"
+               (with-current-buffer whisper-dvr--llm-progress-buffer-name
+                 (buffer-string)))))))
+
+(ert-deftest whisper-dvr-test-llm-progress-position-window-falls-back ()
+  "Test that the bar goes to the mode line when no window can be made."
+  (whisper-dvr-test--with-llm-progress
+    (let ((whisper-dvr-llm-progress-position 'window)
+          (whisper-dvr-llm-backend 'function)
+          (whisper-dvr-llm-function #'ignore))
+      (cl-letf (((symbol-function 'display-buffer-in-side-window)
+                 (lambda (&rest _) (error "No room for a side window"))))
+        (whisper-dvr-llm-process-text "raw" #'ignore))
+      (should (member whisper-dvr--llm-progress-mode-line global-mode-string))
+      (should-not (get-buffer whisper-dvr--llm-progress-buffer-name)))))
+
+(ert-deftest whisper-dvr-test-llm-progress-position-window-cleared-on-failure ()
+  "Test that a failed or cancelled request removes the progress window."
+  (whisper-dvr-test--with-llm-progress
+    (let* ((fail nil)
+           (whisper-dvr-llm-progress-position 'window)
+           (whisper-dvr-llm-backend 'function)
+           (whisper-dvr-llm-function
+            (lambda (_instructions _text _callback errback)
+              (setq fail errback))))
+      (whisper-dvr-llm-process-text "raw" #'ignore #'ignore)
+      (should (get-buffer whisper-dvr--llm-progress-buffer-name))
+      (funcall fail "boom")
+      (should-not (get-buffer whisper-dvr--llm-progress-buffer-name)))))
+
+(ert-deftest whisper-dvr-test-llm-progress-position-window-two-requests ()
+  "Test that the window stays until the last request has finished."
+  (whisper-dvr-test--with-llm-progress
+    (let* ((pending nil)
+           (whisper-dvr-llm-progress-position 'window)
+           (whisper-dvr-llm-backend 'function)
+           (whisper-dvr-llm-function
+            (lambda (_instructions _text callback _errback)
+              (push callback pending))))
+      (whisper-dvr-llm-process-text "one" #'ignore)
+      (whisper-dvr-llm-process-text "two" #'ignore)
+      (should (= (length (get-buffer-window-list
+                          whisper-dvr--llm-progress-buffer-name nil t))
+                 1))
+      (funcall (car pending) "x")
+      (should (get-buffer whisper-dvr--llm-progress-buffer-name))
+      (funcall (cadr pending) "y")
+      (should-not (get-buffer whisper-dvr--llm-progress-buffer-name)))))
 
 (ert-deftest whisper-dvr-test-llm-progress-disabled ()
   "Test that a nil option shows no bar and times no run."

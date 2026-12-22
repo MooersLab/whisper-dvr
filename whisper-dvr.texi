@@ -7,7 +7,7 @@
 @c %**end of header
 
 @copying
-This manual is for whisper-dvr (version 0.12.1).
+This manual is for whisper-dvr (version 0.13.0).
 
 Copyright @copyright{} 2024-2026 Blaine Mooers.
 
@@ -424,6 +424,45 @@ The bar is then placed at the left end of the default
 @code{mode-line-format} while the LLM works and removed when the
 request ends.  A buffer that has its own @code{mode-line-format} does
 not show the bar in this position.
+
+@subheading The progress bar in its own window
+@cindex progress window
+@cindex side window, progress bar
+
+Since version 0.13.0, the bar can also appear in a small window at the
+bottom of the frame, and the mode line is left alone.  Think of the
+status strip at the bottom of a television picture.  It appears while
+there is something to report and leaves when the report is over.
+
+@lisp
+(setq whisper-dvr-llm-progress-position 'window)
+@end lisp
+
+@example
+-=--:---  F1  notes.tex      All   L1     (LaTeX Wrap)
+ LLM - [###.........] 25% about 0:06 left
+Please wait, the LLM is parsing the transcript.
+@end example
+
+@itemize @bullet
+@item
+The window is one line tall, spans the frame, and sits between the mode
+line and the echo area.
+@item
+It opens in the frame that is selected when the request starts.
+@item
+It is a side window, so @kbd{C-x o} skips it and @kbd{C-x 1} does not
+remove it.
+@item
+It is deleted when the last request ends, fails, times out, or is
+cancelled.
+@item
+If you delete the window yourself, it stays away for the rest of that
+request.
+@item
+If the window cannot be made, the bar goes to
+@code{global-mode-string} instead.
+@end itemize
 
 @section Keeping earlier transcripts out of the result
 @cindex auto memory, Claude Code
@@ -852,8 +891,9 @@ line while the LLM works.  Default @code{t}.
 @item whisper-dvr-llm-progress-position
 @vindex whisper-dvr-llm-progress-position
 Where the bar appears.  @code{right} (the default) shows it with the
-other entries of @code{global-mode-string}, and @code{left} puts it at
-the left end of the mode line.
+other entries of @code{global-mode-string}, @code{left} puts it at the
+left end of the mode line, and @code{window} shows it in a one-line
+window at the bottom of the frame.
 
 @item whisper-dvr-llm-progress-bar-width
 @vindex whisper-dvr-llm-progress-bar-width

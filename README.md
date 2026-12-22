@@ -1,4 +1,4 @@
-![Version](https://img.shields.io/static/v1?label=whisper-dvr&message=0.12&color=brightcolor)
+![Version](https://img.shields.io/static/v1?label=whisper-dvr&message=0.13&color=brightcolor)
 [![License: GPL v3](https://img.shields.io/badge/License-GPLv3-blue.svg)](https://www.gnu.org/licenses/gpl-3.0)
 [![Emacs](https://img.shields.io/badge/Emacs-27.1+-purple.svg)](https://www.gnu.org/software/emacs/)
 
@@ -542,6 +542,52 @@ Since version 0.12.1, the bar can lead the mode line instead.
 The bar is then placed at the left end of the default `mode-line-format` while the LLM works and removed when the request ends.
 A buffer that has its own `mode-line-format` does not show the bar in this position.
 
+#### The progress bar in its own window
+
+Since version 0.13.0, the bar can also appear in a small window at the bottom of the frame, and the mode line is left alone.
+Think of the status strip at the bottom of a television picture.
+It appears while there is something to report and leaves when the report is over.
+
+<p align="center"><img src="./images/llm-progress-window.gif" alt="Animation of the whisper-dvr progress bar in a one-line window at the bottom of the Emacs frame, between the mode line and the echo area. The bar fills while the LLM parses a transcript, changes to a moving block when the run passes the estimate, and the window disappears when the parsed LaTeX replaces the raw text." width="884"></p>
+
+One line in your init file turns it on.
+
+```elisp
+(setq whisper-dvr-llm-progress-position 'window)
+```
+
+A complete configuration with Claude Code looks like this.
+
+```elisp
+(use-package whisper-dvr
+  :straight (whisper-dvr :type git :host github
+                         :repo "MooersLab/whisper-dvr")
+  :after whisper
+  :bind ("C-c w d" . whisper-dvr)
+  :config
+  (setq whisper-dvr-llm-postprocess t
+        whisper-dvr-llm-backend 'claude-code
+        whisper-dvr-llm-progress t
+        whisper-dvr-llm-progress-position 'window))
+```
+
+- The window is one line tall, spans the frame, and sits between the mode line and the echo area.
+- It opens in the frame that is selected when the request starts.
+- It is a side window, so `C-x o` skips it and `C-x 1` does not remove it.
+- It is deleted when the last request ends, fails, times out, or is cancelled.
+- If you delete the window yourself, it stays away for the rest of that request.
+- If the window cannot be made, the bar goes to `global-mode-string` instead.
+
+The animation was recorded in the same way as the first one, with a shell script that stands in for the LLM.
+
+Table: where the bar appears for each value of `whisper-dvr-llm-progress-position`.
+
+| Value | Where the bar appears | Best for |
+|-------|-----------------------|----------|
+| `right` (default) | In the mode line with the other entries of `global-mode-string` | A standard, short mode line |
+| `left` | At the left end of the mode line | A long mode line whose right end is cut off |
+| `window` | In a one-line window at the bottom of the frame | A crowded or custom mode line |
+
 ### Keeping earlier transcripts out of the result
 
 Each recording should be parsed by itself.
@@ -790,7 +836,7 @@ To return the DVR workflow to the transcript-parser skill, which corrects gramma
 | `whisper-dvr-llm-temperature` | `nil` | Sampling temperature, or nil for the server default |
 | `whisper-dvr-llm-wait-message` | "Please wait, the LLM is parsing the transcript. ..." | Echo-area notice while the LLM works, or nil for none |
 | `whisper-dvr-llm-progress` | `t` | Show a progress bar with the estimated time left in the mode line while the LLM works |
-| `whisper-dvr-llm-progress-position` | `right` | `right` shows the bar with the other global entries, and `left` puts it at the left end of the mode line |
+| `whisper-dvr-llm-progress-position` | `right` | `right` shows the bar with the other global entries, `left` puts it at the left end of the mode line, and `window` shows it in a one-line window at the bottom of the frame |
 | `whisper-dvr-llm-progress-bar-width` | `12` | Number of characters between the brackets of the bar |
 | `whisper-dvr-llm-progress-update-interval` | `1.0` | Seconds between updates of the bar |
 | `whisper-dvr-llm-progress-initial-overhead` | `20.0` | Start-up seconds assumed before any run has been timed |
@@ -1167,7 +1213,7 @@ F whisper-dvr-test-default-directory
 | Integration | 4 | End-to-end workflows |
 | Edge Cases | 3 | Unusual inputs |
 | LLM Post-Processing | 50 | Settings, request building, response parsing, delivery, subprocess runs, timeouts, and the whisper.el hook flow |
-| LLM Progress Bar | 34 | The time estimate, the bar text on schedule and past the estimate, the mode line entry, the timing history and its file, and cleanup after failure and cancel |
+| LLM Progress Bar | 39 | The time estimate, the bar text on schedule and past the estimate, the mode line entry, the left position, the bottom window, the timing history and its file, and cleanup after failure and cancel |
 | Automatic Deletion | 14 | DVR location check, deletion method, the stage that triggers removal, the whisper.el and LLM hook flows, and the toggle |
 | Text Replacements | 20 | CSV parsing, tiers, the shared cases, context rules for contractions, the cache, the region, buffer, and file commands, the log, and the whisper.el hook |
 
@@ -1402,6 +1448,7 @@ I intend to do so soon.
 | Version 0.11.0 | Added a copy of the transcript exactly as Whisper returned it, taken before the text replacements and the LLM run, so that the stages can be compared. The new option `whisper-dvr-raw-transcript` sends the copy to the buffer `*whisper-dvr-raw*` by default, to a file, or to both. New options `whisper-dvr-raw-transcript-buffer-name` and `whisper-dvr-raw-transcript-directory`, the new command `whisper-dvr-show-raw-transcript`, and a new `make test-raw` target. The suite grew from 150 tests to 161. | 12/17/2026 |
 | Version 0.12.0 | Added a progress bar in the mode line while the LLM works. The bar shows a spinner, the percent done, and the time that is left. The LLM reports no progress, so the time is estimated from the length of the transcript and from earlier runs, which are timed and kept in `whisper-dvr-llm-timings.eld`. A run that exceeds the estimate switches to a moving block with the elapsed time. New options `whisper-dvr-llm-progress`, `whisper-dvr-llm-progress-bar-width`, `whisper-dvr-llm-progress-update-interval`, `whisper-dvr-llm-progress-initial-overhead`, `whisper-dvr-llm-progress-initial-rate`, `whisper-dvr-llm-progress-history-length`, and `whisper-dvr-llm-progress-history-file`, the new face `whisper-dvr-llm-progress`, and a new `make test-progress` target. Repaired the `test-raw` target, whose missing line continuations stopped every `make` command. The suite grew from 161 tests to 191. | 12/22/2026 |
 | Version 0.12.1 | Added the option `whisper-dvr-llm-progress-position`. The value `left` puts the progress bar at the left end of the mode line while the LLM works, for mode lines whose right end is cut off. The default `right` keeps the bar in `global-mode-string`. Added an animation of the progress bar to the README, and a CC BY 4.0 license for the files in `images/`. The suite grew from 191 tests to 195. | 12/22/2026 |
+| Version 0.13.0 | Added the value `window` for `whisper-dvr-llm-progress-position`. The progress bar then appears in a one-line side window at the bottom of the frame, between the mode line and the echo area, and the mode line is left alone. The window is removed when the last request ends, and the bar falls back to `global-mode-string` when the window cannot be made. Added a second animation and the required configuration to the README. The suite grew from 195 tests to 200. | 12/22/2026 |
 
 ## Sources of funding
 

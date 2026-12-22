@@ -5,7 +5,7 @@
 ;; URL: https://github.com/MooersLab/whisper-dvr
 ;; Keywords: multimedia, convenience
 ;; Package-Requires: ((emacs "27.1") (whisper "0.1"))
-;; Version: 0.12.1
+;; Version: 0.13.0
 
 ;;; Commentary:
 ;; This package provides functions to list, transcribe, and manage MP3 files
@@ -78,6 +78,10 @@
 ;;
 ;; Version 0.12.1 adds `whisper-dvr-llm-progress-position', which can
 ;; move the bar to the left end of the mode line.
+;;
+;; Version 0.13.0 adds the value `window' for that option.  The bar
+;; then appears in a one-line window at the bottom of the frame, and
+;; the mode line is left alone.
 
 ;;; Code:
 
@@ -650,9 +654,14 @@ shows through `mode-line-misc-info'."
 `left'  puts the bar at the left end of the default `mode-line-format'
         while the LLM works and removes it afterwards.  Use this value
         when the right end of a long mode line is cut off.  A buffer
-        with its own `mode-line-format' does not show the bar."
+        with its own `mode-line-format' does not show the bar.
+`window' shows the bar in a one-line window at the bottom of the
+        selected frame and leaves the mode line alone.  The window is
+        removed when the last request ends.  When the window cannot be
+        made, the bar goes to `global-mode-string'."
   :type '(choice (const :tag "Right, with the other global entries" right)
-                 (const :tag "Left end of the mode line" left))
+                 (const :tag "Left end of the mode line" left)
+                 (const :tag "One-line window at the bottom of the frame" window))
   :group 'whisper-dvr-llm)
 
 (defcustom whisper-dvr-llm-progress-bar-width 12
@@ -3193,8 +3202,52 @@ character is used.  Without any run, the two initial options are used."
             (cons (cons key runs) history)))
     (whisper-dvr--llm-progress-save-history)))
 
+(defconst whisper-dvr--llm-progress-buffer-name "*whisper-dvr-llm-progress*"
+  "Name of the buffer shown in the progress window.")
+
+(defun whisper-dvr--llm-progress-window-update ()
+  "Write the current progress text into the progress buffer, if it exists."
+  (let ((buffer (get-buffer whisper-dvr--llm-progress-buffer-name)))
+    (when (buffer-live-p buffer)
+      (with-current-buffer buffer
+        (let ((inhibit-read-only t))
+          (erase-buffer)
+          (insert (propertize (concat " " (whisper-dvr--llm-progress-string))
+                              'face 'whisper-dvr-llm-progress)))))))
+
+(defun whisper-dvr--llm-progress-window-show ()
+  "Show the progress buffer in a one-line window at the bottom of the frame.
+Return the window, or nil when it cannot be made.  The window is a side
+window, so it spans the frame, is skipped by \[other-window], and
+survives \[delete-other-windows]."
+  (let ((buffer (get-buffer-create whisper-dvr--llm-progress-buffer-name)))
+    (with-current-buffer buffer
+      (setq-local mode-line-format nil
+                  cursor-type nil
+                  truncate-lines t
+                  buffer-read-only t))
+    (or (get-buffer-window buffer)
+        (ignore-errors
+          (display-buffer-in-side-window
+           buffer
+           '((side . bottom)
+             (slot . 0)
+             (window-height . 1)
+             (preserve-size . (nil . t))
+             (window-parameters . ((no-other-window . t)
+                                   (no-delete-other-windows . t)))))))))
+
+(defun whisper-dvr--llm-progress-window-hide ()
+  "Delete the progress window and its buffer."
+  (let ((buffer (get-buffer whisper-dvr--llm-progress-buffer-name)))
+    (when (buffer-live-p buffer)
+      (dolist (window (get-buffer-window-list buffer nil t))
+        (ignore-errors (delete-window window)))
+      (kill-buffer buffer))))
+
 (defun whisper-dvr--llm-progress-hide ()
-  "Remove the progress bar from both places in the mode line."
+  "Remove the progress bar from the mode line and delete its window."
+  (whisper-dvr--llm-progress-window-hide)
   (setq global-mode-string
         (delete whisper-dvr--llm-progress-mode-line global-mode-string))
   (let ((format (default-value 'mode-line-format)))
@@ -3209,14 +3262,20 @@ needs a default `mode-line-format'.  Without one, the bar goes to
 `global-mode-string'."
   (whisper-dvr--llm-progress-hide)
   (let ((format (default-value 'mode-line-format)))
-    (if (and (eq whisper-dvr-llm-progress-position 'left) format)
-        ;; The old format becomes one nested element, so a format of
-        ;; any shape keeps its meaning and is restored unchanged.
-        (setq-default mode-line-format
-                      (list whisper-dvr--llm-progress-mode-line format))
+    (cond
+     ((and (eq whisper-dvr-llm-progress-position 'window)
+           (whisper-dvr--llm-progress-window-show))
+      (whisper-dvr--llm-progress-window-update))
+     ((and (eq whisper-dvr-llm-progress-position 'left) format)
+      ;; The old format becomes one nested element, so a format of
+      ;; any shape keeps its meaning and is restored unchanged.
+      (setq-default mode-line-format
+                    (list whisper-dvr--llm-progress-mode-line format)))
+     (t
+      (whisper-dvr--llm-progress-window-hide)
       (setq global-mode-string
             (append (or global-mode-string '(""))
-                    (list whisper-dvr--llm-progress-mode-line))))))
+                    (list whisper-dvr--llm-progress-mode-line)))))))
 
 (defun whisper-dvr--llm-progress-start (text)
   "Begin to show progress for a request that sends TEXT to the LLM.
@@ -3269,6 +3328,7 @@ bar in the mode line for the rest of the session."
     (dolist (item (copy-sequence whisper-dvr--llm-progress-items))
       (when (> (- now (whisper-dvr--llm-progress-item-start item)) limit)
         (whisper-dvr--llm-progress-stop item))))
+  (whisper-dvr--llm-progress-window-update)
   (force-mode-line-update t))
 
 (defun whisper-dvr--llm-progress-clock (seconds)

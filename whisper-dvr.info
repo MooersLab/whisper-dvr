@@ -1,7 +1,7 @@
-This is whisper-dvr.info, produced by makeinfo version 7.3 from
+This is whisper-dvr.info, produced by makeinfo version 7.1 from
 whisper-dvr.texi.
 
-This manual is for whisper-dvr (version 0.12.0).
+This manual is for whisper-dvr (version 0.13.0).
 
    Copyright © 2024-2026 Blaine Mooers.
 
@@ -24,7 +24,7 @@ whisper-dvr
 whisper-dvr is an Emacs package that provides a convenient interface for
 transcribing audio files from a digital voice recorder using whisper.el.
 
-   This manual is for whisper-dvr (version 0.12.0).
+   This manual is for whisper-dvr (version 0.13.0).
 
    Copyright © 2024-2026 Blaine Mooers.
 
@@ -338,6 +338,43 @@ whisper-dvr-llm-cancel’.
 mode line displays through ‘mode-line-misc-info’.  A custom mode line
 that omits ‘mode-line-misc-info’ will not show the bar.  Set
 ‘whisper-dvr-llm-progress’ to ‘nil’ to turn the bar off.
+
+   The entries of ‘global-mode-string’ sit near the right end of the
+mode line, where a long mode line is cut off.  Since version 0.12.1, the
+bar can lead the mode line instead.
+
+     (setq whisper-dvr-llm-progress-position 'left)
+
+   The bar is then placed at the left end of the default
+‘mode-line-format’ while the LLM works and removed when the request
+ends.  A buffer that has its own ‘mode-line-format’ does not show the
+bar in this position.
+
+The progress bar in its own window
+----------------------------------
+
+Since version 0.13.0, the bar can also appear in a small window at the
+bottom of the frame, and the mode line is left alone.  Think of the
+status strip at the bottom of a television picture.  It appears while
+there is something to report and leaves when the report is over.
+
+     (setq whisper-dvr-llm-progress-position 'window)
+
+     -=--:---  F1  notes.tex      All   L1     (LaTeX Wrap)
+      LLM - [###.........] 25% about 0:06 left
+     Please wait, the LLM is parsing the transcript.
+
+   • The window is one line tall, spans the frame, and sits between the
+     mode line and the echo area.
+   • It opens in the frame that is selected when the request starts.
+   • It is a side window, so ‘C-x o’ skips it and ‘C-x 1’ does not
+     remove it.
+   • It is deleted when the last request ends, fails, times out, or is
+     cancelled.
+   • If you delete the window yourself, it stays away for the rest of
+     that request.
+   • If the window cannot be made, the bar goes to ‘global-mode-string’
+     instead.
 
 6.3 Keeping earlier transcripts out of the result
 =================================================
@@ -690,6 +727,12 @@ three stages on text that is already in a buffer.
 ‘whisper-dvr-llm-progress’
      Non-nil shows a progress bar with the estimated time left in the
      mode line while the LLM works.  Default ‘t’.
+
+‘whisper-dvr-llm-progress-position’
+     Where the bar appears.  ‘right’ (the default) shows it with the
+     other entries of ‘global-mode-string’, ‘left’ puts it at the left
+     end of the mode line, and ‘window’ shows it in a one-line window at
+     the bottom of the frame.
 
 ‘whisper-dvr-llm-progress-bar-width’
      Number of characters between the brackets of the bar.  Default 12.
@@ -1174,9 +1217,9 @@ Concept Index
  [index ]
 * Menu:
 
-* auto memory, Claude Code:              LLM Post-Processing. (line  97)
+* auto memory, Claude Code:              LLM Post-Processing. (line 134)
 * automatic deletion:                    Automatic Deletion.  (line   6)
-* backends, LLM:                         LLM Post-Processing. (line 191)
+* backends, LLM:                         LLM Post-Processing. (line 228)
 * Claude skill:                          Text Replacements.   (line 107)
 * commands:                              Usage.               (line  48)
 * comparing transcripts:                 Raw Transcript.      (line   6)
@@ -1188,12 +1231,12 @@ Concept Index
 * customization, directory:              Customization.       (line   9)
 * customization, file extensions:        Customization.       (line  39)
 * customization, internal memory:        Customization.       (line  28)
-* customization, LLM:                    LLM Post-Processing. (line 329)
+* customization, LLM:                    LLM Post-Processing. (line 366)
 * customization, SD card:                Customization.       (line  18)
 * customization, text replacements:      Text Replacements.   (line 115)
 * deleting recordings:                   Automatic Deletion.  (line   6)
 * directory, changing:                   Usage.               (line  22)
-* earlier transcripts in the result:     LLM Post-Processing. (line  97)
+* earlier transcripts in the result:     LLM Post-Processing. (line 134)
 * earlier transcripts in the result <1>: Troubleshooting.     (line  42)
 * easysession:                           Troubleshooting.     (line  42)
 * error, directory not found:            Troubleshooting.     (line 126)
@@ -1203,25 +1246,27 @@ Concept Index
 * error, wrong number of arguments:      Troubleshooting.     (line 142)
 * installation, manual:                  Installation.        (line  18)
 * installation, straight.el:             Installation.        (line   9)
-* isolation of Claude Code jobs:         LLM Post-Processing. (line  97)
-* keeping the prose:                     LLM Post-Processing. (line 300)
-* latex-parse-only skill:                LLM Post-Processing. (line 269)
+* isolation of Claude Code jobs:         LLM Post-Processing. (line 134)
+* keeping the prose:                     LLM Post-Processing. (line 337)
+* latex-parse-only skill:                LLM Post-Processing. (line 306)
 * LLM post-processing:                   LLM Post-Processing. (line   6)
-* local models:                          LLM Post-Processing. (line 191)
+* local models:                          LLM Post-Processing. (line 228)
 * memory card:                           Usage.               (line  29)
 * mode line, progress bar:               LLM Post-Processing. (line  46)
-* parse-only check:                      LLM Post-Processing. (line 269)
-* parse-only, DVR workflow:              LLM Post-Processing. (line 300)
+* parse-only check:                      LLM Post-Processing. (line 306)
+* parse-only, DVR workflow:              LLM Post-Processing. (line 337)
 * perspective.el:                        Troubleshooting.     (line  42)
 * progress bar:                          LLM Post-Processing. (line  46)
+* progress window:                       LLM Post-Processing. (line 108)
 * raw transcript:                        Raw Transcript.      (line   6)
 * SD card:                               Usage.               (line  29)
 * session manager, frame parameters:     Troubleshooting.     (line  42)
+* side window, progress bar:             LLM Post-Processing. (line 108)
 * text replacements:                     Text Replacements.   (line   6)
 * tiers, replacement:                    Text Replacements.   (line  22)
 * time left, estimate:                   LLM Post-Processing. (line  46)
 * transcript-parser skill:               LLM Post-Processing. (line   6)
-* troubleshooting:                       Troubleshooting.     (line   6)
+* troubleshooting:                       Troubleshooting.     (line   5)
 * usage, basic:                          Usage.               (line   9)
 * Voice-In Plus:                         Text Replacements.   (line   6)
 * whisper-file, API change:              Troubleshooting.     (line 142)
@@ -1234,14 +1279,14 @@ Function Index
 * Menu:
 
 * whisper-dvr:                           Usage.               (line  49)
-* whisper-dvr-llm-cancel:                LLM Post-Processing. (line 255)
-* whisper-dvr-llm-process-file:          LLM Post-Processing. (line 250)
-* whisper-dvr-llm-process-region:        LLM Post-Processing. (line 237)
+* whisper-dvr-llm-cancel:                LLM Post-Processing. (line 292)
+* whisper-dvr-llm-process-file:          LLM Post-Processing. (line 287)
+* whisper-dvr-llm-process-region:        LLM Post-Processing. (line 274)
 * whisper-dvr-llm-replace-and-parse-region: LLM Post-Processing.
-                                                              (line 243)
-* whisper-dvr-llm-select-backend:        LLM Post-Processing. (line 234)
-* whisper-dvr-llm-show-log:              LLM Post-Processing. (line 262)
-* whisper-dvr-llm-test-backend:          LLM Post-Processing. (line 258)
+                                                              (line 280)
+* whisper-dvr-llm-select-backend:        LLM Post-Processing. (line 271)
+* whisper-dvr-llm-show-log:              LLM Post-Processing. (line 299)
+* whisper-dvr-llm-test-backend:          LLM Post-Processing. (line 295)
 * whisper-dvr-replacements-apply-buffer: Text Replacements.   (line  79)
 * whisper-dvr-replacements-apply-file:   Text Replacements.   (line  83)
 * whisper-dvr-replacements-apply-region: Text Replacements.   (line  76)
@@ -1256,7 +1301,7 @@ Function Index
 * whisper-dvr-set-directory-to-sd-card <1>: Usage.            (line  59)
 * whisper-dvr-show-raw-transcript:       Raw Transcript.      (line  22)
 * whisper-dvr-toggle-auto-delete:        Usage.               (line  72)
-* whisper-dvr-toggle-llm-postprocess:    LLM Post-Processing. (line 231)
+* whisper-dvr-toggle-llm-postprocess:    LLM Post-Processing. (line 268)
 * whisper-dvr-transcribe-file:           Usage.               (line  67)
 
 Variable Index
@@ -1271,48 +1316,49 @@ Variable Index
 * whisper-dvr-directory:                 Customization.       (line   9)
 * whisper-dvr-file-extensions:           Customization.       (line  39)
 * whisper-dvr-internal-memory-directory: Customization.       (line  28)
-* whisper-dvr-llm-after-process-hook:    LLM Post-Processing. (line 470)
-* whisper-dvr-llm-api-key:               LLM Post-Processing. (line 346)
-* whisper-dvr-llm-api-url:               LLM Post-Processing. (line 343)
-* whisper-dvr-llm-backend:               LLM Post-Processing. (line 333)
-* whisper-dvr-llm-claude-args:           LLM Post-Processing. (line 393)
-* whisper-dvr-llm-claude-embed-skill:    LLM Post-Processing. (line 411)
-* whisper-dvr-llm-claude-program:        LLM Post-Processing. (line 386)
-* whisper-dvr-llm-claude-prompt:         LLM Post-Processing. (line 390)
-* whisper-dvr-llm-claude-set-env:        LLM Post-Processing. (line 399)
-* whisper-dvr-llm-claude-unset-env:      LLM Post-Processing. (line 405)
-* whisper-dvr-llm-command:               LLM Post-Processing. (line 414)
-* whisper-dvr-llm-curl-program:          LLM Post-Processing. (line 435)
-* whisper-dvr-llm-default-instructions:  LLM Post-Processing. (line 357)
-* whisper-dvr-llm-default-models:        LLM Post-Processing. (line 340)
-* whisper-dvr-llm-function:              LLM Post-Processing. (line 417)
-* whisper-dvr-llm-insert-method:         LLM Post-Processing. (line 420)
-* whisper-dvr-llm-keep-prose:            LLM Post-Processing. (line 376)
-* whisper-dvr-llm-keep-prose-note:       LLM Post-Processing. (line 381)
-* whisper-dvr-llm-max-tokens:            LLM Post-Processing. (line 429)
-* whisper-dvr-llm-model:                 LLM Post-Processing. (line 336)
-* whisper-dvr-llm-output-buffer-name:    LLM Post-Processing. (line 423)
+* whisper-dvr-llm-after-process-hook:    LLM Post-Processing. (line 513)
+* whisper-dvr-llm-api-key:               LLM Post-Processing. (line 383)
+* whisper-dvr-llm-api-url:               LLM Post-Processing. (line 380)
+* whisper-dvr-llm-backend:               LLM Post-Processing. (line 370)
+* whisper-dvr-llm-claude-args:           LLM Post-Processing. (line 430)
+* whisper-dvr-llm-claude-embed-skill:    LLM Post-Processing. (line 448)
+* whisper-dvr-llm-claude-program:        LLM Post-Processing. (line 423)
+* whisper-dvr-llm-claude-prompt:         LLM Post-Processing. (line 427)
+* whisper-dvr-llm-claude-set-env:        LLM Post-Processing. (line 436)
+* whisper-dvr-llm-claude-unset-env:      LLM Post-Processing. (line 442)
+* whisper-dvr-llm-command:               LLM Post-Processing. (line 451)
+* whisper-dvr-llm-curl-program:          LLM Post-Processing. (line 472)
+* whisper-dvr-llm-default-instructions:  LLM Post-Processing. (line 394)
+* whisper-dvr-llm-default-models:        LLM Post-Processing. (line 377)
+* whisper-dvr-llm-function:              LLM Post-Processing. (line 454)
+* whisper-dvr-llm-insert-method:         LLM Post-Processing. (line 457)
+* whisper-dvr-llm-keep-prose:            LLM Post-Processing. (line 413)
+* whisper-dvr-llm-keep-prose-note:       LLM Post-Processing. (line 418)
+* whisper-dvr-llm-max-tokens:            LLM Post-Processing. (line 466)
+* whisper-dvr-llm-model:                 LLM Post-Processing. (line 373)
+* whisper-dvr-llm-output-buffer-name:    LLM Post-Processing. (line 460)
 * whisper-dvr-llm-parse-only-default-instructions: LLM Post-Processing.
-                                                              (line 368)
-* whisper-dvr-llm-postprocess:           LLM Post-Processing. (line 330)
-* whisper-dvr-llm-progress:              LLM Post-Processing. (line 443)
-* whisper-dvr-llm-progress-bar-width:    LLM Post-Processing. (line 447)
-* whisper-dvr-llm-progress-history-file: LLM Post-Processing. (line 465)
+                                                              (line 405)
+* whisper-dvr-llm-postprocess:           LLM Post-Processing. (line 367)
+* whisper-dvr-llm-progress:              LLM Post-Processing. (line 480)
+* whisper-dvr-llm-progress-bar-width:    LLM Post-Processing. (line 490)
+* whisper-dvr-llm-progress-history-file: LLM Post-Processing. (line 508)
 * whisper-dvr-llm-progress-history-length: LLM Post-Processing.
-                                                              (line 461)
+                                                              (line 504)
 * whisper-dvr-llm-progress-initial-overhead: LLM Post-Processing.
-                                                              (line 453)
-* whisper-dvr-llm-progress-initial-rate: LLM Post-Processing. (line 457)
+                                                              (line 496)
+* whisper-dvr-llm-progress-initial-rate: LLM Post-Processing. (line 500)
+* whisper-dvr-llm-progress-position:     LLM Post-Processing. (line 484)
 * whisper-dvr-llm-progress-update-interval: LLM Post-Processing.
-                                                              (line 450)
-* whisper-dvr-llm-region-skill-file:     LLM Post-Processing. (line 364)
-* whisper-dvr-llm-region-skill-name:     LLM Post-Processing. (line 360)
-* whisper-dvr-llm-region-verify:         LLM Post-Processing. (line 372)
-* whisper-dvr-llm-skill-file:            LLM Post-Processing. (line 354)
-* whisper-dvr-llm-skill-name:            LLM Post-Processing. (line 350)
-* whisper-dvr-llm-temperature:           LLM Post-Processing. (line 432)
-* whisper-dvr-llm-timeout:               LLM Post-Processing. (line 426)
-* whisper-dvr-llm-wait-message:          LLM Post-Processing. (line 438)
+                                                              (line 493)
+* whisper-dvr-llm-region-skill-file:     LLM Post-Processing. (line 401)
+* whisper-dvr-llm-region-skill-name:     LLM Post-Processing. (line 397)
+* whisper-dvr-llm-region-verify:         LLM Post-Processing. (line 409)
+* whisper-dvr-llm-skill-file:            LLM Post-Processing. (line 391)
+* whisper-dvr-llm-skill-name:            LLM Post-Processing. (line 387)
+* whisper-dvr-llm-temperature:           LLM Post-Processing. (line 469)
+* whisper-dvr-llm-timeout:               LLM Post-Processing. (line 463)
+* whisper-dvr-llm-wait-message:          LLM Post-Processing. (line 475)
 * whisper-dvr-raw-transcript:            Raw Transcript.      (line  38)
 * whisper-dvr-raw-transcript-buffer-name: Raw Transcript.     (line  41)
 * whisper-dvr-raw-transcript-directory:  Raw Transcript.      (line  44)
@@ -1336,6 +1382,7 @@ Variable Index
 * whisper-dvr-replacements-tiers:        Text Replacements.   (line 128)
 * whisper-dvr-sd-card-directory:         Customization.       (line  18)
 
+
 
 Tag Table:
 Node: Top621
@@ -1345,18 +1392,17 @@ Node: Configuration3484
 Node: Usage3829
 Node: Raw Transcript6478
 Node: LLM Post-Processing8681
-Node: Automatic Deletion28806
-Node: Text Replacements31692
-Node: Customization37955
-Node: Troubleshooting39191
-Node: Contributing45652
-Node: License45957
-Node: Index46307
+Node: Automatic Deletion30675
+Node: Text Replacements33561
+Node: Customization39824
+Node: Troubleshooting41060
+Node: Contributing47521
+Node: License47826
+Node: Index48176
 
 End Tag Table
 
 
 Local Variables:
 coding: utf-8
-Info-documentlanguage: en
 End:
