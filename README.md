@@ -486,6 +486,13 @@ The LLM step is the long part of a run.
 Until version 0.12.0, the only sign of life was one line in the echo area.
 The mode line now shows a progress bar while the LLM works.
 
+<p align="center"><img src="./images/llm-progress-bar.gif" alt="Animation of the whisper-dvr progress bar at the left end of the Emacs mode line. The bar fills while the LLM parses a transcript, changes to a moving block when the run passes the estimate, and disappears when the parsed LaTeX replaces the raw text." width="884"></p>
+
+The animation shows `M-x whisper-dvr-llm-process-region` on a short transcript in a terminal Emacs.
+The bar is at the left end of the mode line because `whisper-dvr-llm-progress-position` is `left`.
+A shell script that waits 11 seconds stands in for the LLM, and the estimate was set to 8 seconds so that both states of the bar appear.
+Real runs take longer.
+
 ```
 LLM / [#####.......] 42% about 1:10 left
 ```
@@ -1199,6 +1206,7 @@ whisper-dvr/
 ├── skills/latex-parse-only/          # Skill for the region command
 ├── whisper-dvr.texi        # Texinfo documentation source
 ├── whisper-dvr.info        # Compiled Info manual (generated)
+├── images/                 # Screenshots and animations for this file (CC BY 4.0)
 ├── Makefile                # Build and test automation
 ├── README.md               # This file
 └── LICENSE                 # GPL-3.0 license
@@ -1393,7 +1401,7 @@ I intend to do so soon.
 | Version 0.10.0 | Added a path that fixes the words by rule and keeps the prose. With the new option `whisper-dvr-llm-keep-prose`, which is on by default, the DVR workflow runs the text replacements, then the latex-parse-only skill, then the word-for-word check, and a rejected result keeps the transcript and the recording. Ambiguous contractions are expanded by the table on this path. The new command `whisper-dvr-llm-replace-and-parse-region` does the same for text in a buffer. The new option `whisper-dvr-llm-keep-prose-note` tells the model to leave replaced text and LaTeX fragments alone. Set `whisper-dvr-llm-keep-prose` to nil for the transcript-parser behavior of version 0.9.0. The suite grew from 141 tests to 150. | 12/10/2026 |
 | Version 0.11.0 | Added a copy of the transcript exactly as Whisper returned it, taken before the text replacements and the LLM run, so that the stages can be compared. The new option `whisper-dvr-raw-transcript` sends the copy to the buffer `*whisper-dvr-raw*` by default, to a file, or to both. New options `whisper-dvr-raw-transcript-buffer-name` and `whisper-dvr-raw-transcript-directory`, the new command `whisper-dvr-show-raw-transcript`, and a new `make test-raw` target. The suite grew from 150 tests to 161. | 12/17/2026 |
 | Version 0.12.0 | Added a progress bar in the mode line while the LLM works. The bar shows a spinner, the percent done, and the time that is left. The LLM reports no progress, so the time is estimated from the length of the transcript and from earlier runs, which are timed and kept in `whisper-dvr-llm-timings.eld`. A run that exceeds the estimate switches to a moving block with the elapsed time. New options `whisper-dvr-llm-progress`, `whisper-dvr-llm-progress-bar-width`, `whisper-dvr-llm-progress-update-interval`, `whisper-dvr-llm-progress-initial-overhead`, `whisper-dvr-llm-progress-initial-rate`, `whisper-dvr-llm-progress-history-length`, and `whisper-dvr-llm-progress-history-file`, the new face `whisper-dvr-llm-progress`, and a new `make test-progress` target. Repaired the `test-raw` target, whose missing line continuations stopped every `make` command. The suite grew from 161 tests to 191. | 12/22/2026 |
-| Version 0.12.1 | Added the option `whisper-dvr-llm-progress-position`. The value `left` puts the progress bar at the left end of the mode line while the LLM works, for mode lines whose right end is cut off. The default `right` keeps the bar in `global-mode-string`. The suite grew from 191 tests to 195. | 12/22/2026 |
+| Version 0.12.1 | Added the option `whisper-dvr-llm-progress-position`. The value `left` puts the progress bar at the left end of the mode line while the LLM works, for mode lines whose right end is cut off. The default `right` keeps the bar in `global-mode-string`. Added an animation of the progress bar to the README, and a CC BY 4.0 license for the files in `images/`. The suite grew from 191 tests to 195. | 12/22/2026 |
 
 ## Sources of funding
 
