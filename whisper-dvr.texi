@@ -7,7 +7,7 @@
 @c %**end of header
 
 @copying
-This manual is for whisper-dvr (version 0.12.0).
+This manual is for whisper-dvr (version 0.12.1).
 
 Copyright @copyright{} 2024-2026 Blaine Mooers.
 
@@ -411,6 +411,19 @@ The bar is an element of @code{global-mode-string}, which the standard
 mode line displays through @code{mode-line-misc-info}.  A custom mode
 line that omits @code{mode-line-misc-info} will not show the bar.  Set
 @code{whisper-dvr-llm-progress} to @code{nil} to turn the bar off.
+
+The entries of @code{global-mode-string} sit near the right end of the
+mode line, where a long mode line is cut off.  Since version 0.12.1,
+the bar can lead the mode line instead.
+
+@lisp
+(setq whisper-dvr-llm-progress-position 'left)
+@end lisp
+
+The bar is then placed at the left end of the default
+@code{mode-line-format} while the LLM works and removed when the
+request ends.  A buffer that has its own @code{mode-line-format} does
+not show the bar in this position.
 
 @section Keeping earlier transcripts out of the result
 @cindex auto memory, Claude Code
@@ -835,6 +848,12 @@ several minutes.''  Set it to @code{nil} to show nothing.
 @vindex whisper-dvr-llm-progress
 Non-nil shows a progress bar with the estimated time left in the mode
 line while the LLM works.  Default @code{t}.
+
+@item whisper-dvr-llm-progress-position
+@vindex whisper-dvr-llm-progress-position
+Where the bar appears.  @code{right} (the default) shows it with the
+other entries of @code{global-mode-string}, and @code{left} puts it at
+the left end of the mode line.
 
 @item whisper-dvr-llm-progress-bar-width
 @vindex whisper-dvr-llm-progress-bar-width

@@ -5,7 +5,7 @@
 ;; URL: https://github.com/MooersLab/whisper-dvr
 ;; Keywords: multimedia, convenience
 ;; Package-Requires: ((emacs "27.1") (whisper "0.1"))
-;; Version: 0.12.0
+;; Version: 0.12.1
 
 ;;; Commentary:
 ;; This package provides functions to list, transcribe, and manage MP3 files
@@ -75,6 +75,9 @@
 ;; left.  The LLM does not report how far along it is, so the time is
 ;; an estimate from the length of the transcript and from the runs
 ;; that were timed before.  See `whisper-dvr-llm-progress'.
+;;
+;; Version 0.12.1 adds `whisper-dvr-llm-progress-position', which can
+;; move the bar to the left end of the mode line.
 
 ;;; Code:
 
@@ -638,6 +641,18 @@ forth, and the text shows the time that has passed.
 The bar is part of `global-mode-string', which the standard mode line
 shows through `mode-line-misc-info'."
   :type 'boolean
+  :group 'whisper-dvr-llm)
+
+(defcustom whisper-dvr-llm-progress-position 'right
+  "Where the progress bar appears in the mode line.
+`right' adds the bar to `global-mode-string', which the standard mode
+        line shows near its right end through `mode-line-misc-info'.
+`left'  puts the bar at the left end of the default `mode-line-format'
+        while the LLM works and removes it afterwards.  Use this value
+        when the right end of a long mode line is cut off.  A buffer
+        with its own `mode-line-format' does not show the bar."
+  :type '(choice (const :tag "Right, with the other global entries" right)
+                 (const :tag "Left end of the mode line" left))
   :group 'whisper-dvr-llm)
 
 (defcustom whisper-dvr-llm-progress-bar-width 12
@@ -3178,6 +3193,31 @@ character is used.  Without any run, the two initial options are used."
             (cons (cons key runs) history)))
     (whisper-dvr--llm-progress-save-history)))
 
+(defun whisper-dvr--llm-progress-hide ()
+  "Remove the progress bar from both places in the mode line."
+  (setq global-mode-string
+        (delete whisper-dvr--llm-progress-mode-line global-mode-string))
+  (let ((format (default-value 'mode-line-format)))
+    (when (and (consp format)
+               (equal (car format) whisper-dvr--llm-progress-mode-line))
+      (setq-default mode-line-format (cadr format)))))
+
+(defun whisper-dvr--llm-progress-show ()
+  "Put the progress bar at the position chosen by the user.
+The option is `whisper-dvr-llm-progress-position'.  The left position
+needs a default `mode-line-format'.  Without one, the bar goes to
+`global-mode-string'."
+  (whisper-dvr--llm-progress-hide)
+  (let ((format (default-value 'mode-line-format)))
+    (if (and (eq whisper-dvr-llm-progress-position 'left) format)
+        ;; The old format becomes one nested element, so a format of
+        ;; any shape keeps its meaning and is restored unchanged.
+        (setq-default mode-line-format
+                      (list whisper-dvr--llm-progress-mode-line format))
+      (setq global-mode-string
+            (append (or global-mode-string '(""))
+                    (list whisper-dvr--llm-progress-mode-line))))))
+
 (defun whisper-dvr--llm-progress-start (text)
   "Begin to show progress for a request that sends TEXT to the LLM.
 Return the progress record, or nil when `whisper-dvr-llm-progress' is
@@ -3194,10 +3234,7 @@ nil."
                              (cdr (assoc key (whisper-dvr--llm-progress-history)))))))
       (setq whisper-dvr--llm-progress-items
             (append whisper-dvr--llm-progress-items (list item)))
-      (unless (member whisper-dvr--llm-progress-mode-line global-mode-string)
-        (setq global-mode-string
-              (append (or global-mode-string '(""))
-                      (list whisper-dvr--llm-progress-mode-line))))
+      (whisper-dvr--llm-progress-show)
       (unless whisper-dvr--llm-progress-timer
         (let ((interval (max 0.2 whisper-dvr-llm-progress-update-interval)))
           (setq whisper-dvr--llm-progress-timer
@@ -3220,8 +3257,7 @@ improves the next estimate.  ITEM may be nil."
       (when whisper-dvr--llm-progress-timer
         (cancel-timer whisper-dvr--llm-progress-timer)
         (setq whisper-dvr--llm-progress-timer nil))
-      (setq global-mode-string
-            (delete whisper-dvr--llm-progress-mode-line global-mode-string)))
+      (whisper-dvr--llm-progress-hide))
     (force-mode-line-update t)))
 
 (defun whisper-dvr--llm-progress-tick ()

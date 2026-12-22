@@ -525,6 +525,16 @@ The bar is an element of `global-mode-string`, which the standard mode line disp
 A custom mode line that omits `mode-line-misc-info` will not show the bar.
 Set `whisper-dvr-llm-progress` to nil to turn the bar off.
 
+The entries of `global-mode-string` sit near the right end of the mode line, where a long mode line is cut off.
+Since version 0.12.1, the bar can lead the mode line instead.
+
+```elisp
+(setq whisper-dvr-llm-progress-position 'left)
+```
+
+The bar is then placed at the left end of the default `mode-line-format` while the LLM works and removed when the request ends.
+A buffer that has its own `mode-line-format` does not show the bar in this position.
+
 ### Keeping earlier transcripts out of the result
 
 Each recording should be parsed by itself.
@@ -773,6 +783,7 @@ To return the DVR workflow to the transcript-parser skill, which corrects gramma
 | `whisper-dvr-llm-temperature` | `nil` | Sampling temperature, or nil for the server default |
 | `whisper-dvr-llm-wait-message` | "Please wait, the LLM is parsing the transcript. ..." | Echo-area notice while the LLM works, or nil for none |
 | `whisper-dvr-llm-progress` | `t` | Show a progress bar with the estimated time left in the mode line while the LLM works |
+| `whisper-dvr-llm-progress-position` | `right` | `right` shows the bar with the other global entries, and `left` puts it at the left end of the mode line |
 | `whisper-dvr-llm-progress-bar-width` | `12` | Number of characters between the brackets of the bar |
 | `whisper-dvr-llm-progress-update-interval` | `1.0` | Seconds between updates of the bar |
 | `whisper-dvr-llm-progress-initial-overhead` | `20.0` | Start-up seconds assumed before any run has been timed |
@@ -1149,7 +1160,7 @@ F whisper-dvr-test-default-directory
 | Integration | 4 | End-to-end workflows |
 | Edge Cases | 3 | Unusual inputs |
 | LLM Post-Processing | 50 | Settings, request building, response parsing, delivery, subprocess runs, timeouts, and the whisper.el hook flow |
-| LLM Progress Bar | 30 | The time estimate, the bar text on schedule and past the estimate, the mode line entry, the timing history and its file, and cleanup after failure and cancel |
+| LLM Progress Bar | 34 | The time estimate, the bar text on schedule and past the estimate, the mode line entry, the timing history and its file, and cleanup after failure and cancel |
 | Automatic Deletion | 14 | DVR location check, deletion method, the stage that triggers removal, the whisper.el and LLM hook flows, and the toggle |
 | Text Replacements | 20 | CSV parsing, tiers, the shared cases, context rules for contractions, the cache, the region, buffer, and file commands, the log, and the whisper.el hook |
 
@@ -1382,6 +1393,7 @@ I intend to do so soon.
 | Version 0.10.0 | Added a path that fixes the words by rule and keeps the prose. With the new option `whisper-dvr-llm-keep-prose`, which is on by default, the DVR workflow runs the text replacements, then the latex-parse-only skill, then the word-for-word check, and a rejected result keeps the transcript and the recording. Ambiguous contractions are expanded by the table on this path. The new command `whisper-dvr-llm-replace-and-parse-region` does the same for text in a buffer. The new option `whisper-dvr-llm-keep-prose-note` tells the model to leave replaced text and LaTeX fragments alone. Set `whisper-dvr-llm-keep-prose` to nil for the transcript-parser behavior of version 0.9.0. The suite grew from 141 tests to 150. | 12/10/2026 |
 | Version 0.11.0 | Added a copy of the transcript exactly as Whisper returned it, taken before the text replacements and the LLM run, so that the stages can be compared. The new option `whisper-dvr-raw-transcript` sends the copy to the buffer `*whisper-dvr-raw*` by default, to a file, or to both. New options `whisper-dvr-raw-transcript-buffer-name` and `whisper-dvr-raw-transcript-directory`, the new command `whisper-dvr-show-raw-transcript`, and a new `make test-raw` target. The suite grew from 150 tests to 161. | 12/17/2026 |
 | Version 0.12.0 | Added a progress bar in the mode line while the LLM works. The bar shows a spinner, the percent done, and the time that is left. The LLM reports no progress, so the time is estimated from the length of the transcript and from earlier runs, which are timed and kept in `whisper-dvr-llm-timings.eld`. A run that exceeds the estimate switches to a moving block with the elapsed time. New options `whisper-dvr-llm-progress`, `whisper-dvr-llm-progress-bar-width`, `whisper-dvr-llm-progress-update-interval`, `whisper-dvr-llm-progress-initial-overhead`, `whisper-dvr-llm-progress-initial-rate`, `whisper-dvr-llm-progress-history-length`, and `whisper-dvr-llm-progress-history-file`, the new face `whisper-dvr-llm-progress`, and a new `make test-progress` target. Repaired the `test-raw` target, whose missing line continuations stopped every `make` command. The suite grew from 161 tests to 191. | 12/22/2026 |
+| Version 0.12.1 | Added the option `whisper-dvr-llm-progress-position`. The value `left` puts the progress bar at the left end of the mode line while the LLM works, for mode lines whose right end is cut off. The default `right` keeps the bar in `global-mode-string`. The suite grew from 191 tests to 195. | 12/22/2026 |
 
 ## Sources of funding
 

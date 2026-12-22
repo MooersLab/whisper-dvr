@@ -1461,6 +1461,7 @@ Also check that AppleDouble files and a space in the path cause no harm."
   (declare (indent 0) (debug t))
   `(whisper-dvr-test--with-llm-defaults
      (let ((whisper-dvr-llm-progress t)
+           (whisper-dvr-llm-progress-position 'right)
            (whisper-dvr-llm-progress-bar-width 12)
            (whisper-dvr-llm-progress-update-interval 1.0)
            (whisper-dvr-llm-progress-initial-overhead 20.0)
@@ -1784,6 +1785,69 @@ ESTIMATE is the number of seconds the run is expected to take."
                      (list "" 'display-time-string)))
       (funcall pending "done")
       (should (equal global-mode-string (list "" 'display-time-string))))))
+
+(defmacro whisper-dvr-test--with-default-mode-line (format &rest body)
+  "Run BODY with FORMAT as the default `mode-line-format', then restore it."
+  (declare (indent 1) (debug t))
+  (let ((saved (make-symbol "saved")))
+    `(let ((,saved (default-value 'mode-line-format)))
+       (unwind-protect
+           (progn (setq-default mode-line-format ,format) ,@body)
+         (setq-default mode-line-format ,saved)))))
+
+(ert-deftest whisper-dvr-test-llm-progress-position-default ()
+  "Test that the bar goes to the right unless asked otherwise."
+  (should (eq (default-value 'whisper-dvr-llm-progress-position) 'right)))
+
+(ert-deftest whisper-dvr-test-llm-progress-position-left ()
+  "Test that the left position leads the mode line and is undone."
+  (whisper-dvr-test--with-llm-progress
+    (dolist (format (list '("%b" mode-line-modes) "%b" '(line-number-mode "L%l")))
+      (whisper-dvr-test--with-default-mode-line format
+        (let* ((pending nil)
+               (whisper-dvr-llm-progress-position 'left)
+               (whisper-dvr-llm-backend 'function)
+               (whisper-dvr-llm-function
+                (lambda (_instructions _text callback _errback)
+                  (push callback pending))))
+          (whisper-dvr-llm-process-text "one" #'ignore)
+          (whisper-dvr-llm-process-text "two" #'ignore)
+          (should (equal (default-value 'mode-line-format)
+                         (list whisper-dvr--llm-progress-mode-line format)))
+          (should-not global-mode-string)
+          (funcall (car pending) "x")
+          (should (equal (car (default-value 'mode-line-format))
+                         whisper-dvr--llm-progress-mode-line))
+          (funcall (cadr pending) "y")
+          (should (equal (default-value 'mode-line-format) format)))))))
+
+(ert-deftest whisper-dvr-test-llm-progress-position-left-without-mode-line ()
+  "Test that a hidden mode line sends the bar to `global-mode-string'."
+  (whisper-dvr-test--with-llm-progress
+    (whisper-dvr-test--with-default-mode-line nil
+      (let* ((pending nil)
+             (whisper-dvr-llm-progress-position 'left)
+             (whisper-dvr-llm-backend 'function)
+             (whisper-dvr-llm-function
+              (lambda (_instructions _text callback _errback)
+                (setq pending callback))))
+        (whisper-dvr-llm-process-text "raw" #'ignore)
+        (should-not (default-value 'mode-line-format))
+        (should (member whisper-dvr--llm-progress-mode-line global-mode-string))
+        (funcall pending "done")
+        (should-not (member whisper-dvr--llm-progress-mode-line
+                            global-mode-string))))))
+
+(ert-deftest whisper-dvr-test-llm-progress-position-left-cleared-on-failure ()
+  "Test that a failed request restores the mode line."
+  (whisper-dvr-test--with-llm-progress
+    (whisper-dvr-test--with-default-mode-line '("%b")
+      (let ((whisper-dvr-llm-progress-position 'left)
+            (whisper-dvr-llm-backend 'function)
+            (whisper-dvr-llm-function nil))
+        (should-error (whisper-dvr-llm-process-text "raw" #'ignore)
+                      :type 'user-error)
+        (should (equal (default-value 'mode-line-format) '("%b")))))))
 
 (ert-deftest whisper-dvr-test-llm-progress-disabled ()
   "Test that a nil option shows no bar and times no run."
