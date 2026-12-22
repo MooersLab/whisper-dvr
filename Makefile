@@ -42,7 +42,8 @@ STUB = --eval "(add-to-list 'load-path \".\")" \
 
 .PHONY: all check test test-verbose test-llm test-auto-delete test-replacements \
         test-python test-single lint lint-checkdoc lint-package compile clean \
-        help install-deps info pdf html docs skill-data skill-zip install-skills test-raw
+        help install-deps info pdf html docs skill-data skill-zip install-skills test-raw \
+        test-progress
 
 
 
@@ -61,6 +62,8 @@ help:
 	@echo "  test-verbose  Run ERT tests with verbose output"
 	@echo "  test-llm      Run only the LLM post-processing tests"
 	@echo "  test-auto-delete  Run only the automatic deletion tests"
+	@echo "  test-raw      Run only the raw transcript tests"
+	@echo "  test-progress Run only the LLM progress bar tests"
 	@echo "  test-replacements Run the text replacement tests in Emacs and Python"
 	@echo "  test-python   Run the Python tests of the Claude skill"
 	@echo "  lint          Run package-lint and checkdoc"
@@ -125,11 +128,20 @@ test-auto-delete:
 ## Run only the raw transcript tests
 test-raw:
 	@echo "Running raw transcript tests..."
-	$(BATCH) $(STUB)
--l ert
-$(LOAD_SRCS)
-$(LOAD_TESTS)
---eval "(ert-run-tests-batch-and-exit "^whisper-dvr-test-raw-")"
+	$(BATCH) $(STUB) \
+	  -l ert \
+	  $(LOAD_SRCS) \
+	  $(LOAD_TESTS) \
+	  --eval "(ert-run-tests-batch-and-exit \"^whisper-dvr-test-raw-\")"
+
+## Run only the LLM progress bar tests
+test-progress:
+	@echo "Running LLM progress bar tests..."
+	$(BATCH) $(STUB) \
+	  -l ert \
+	  $(LOAD_SRCS) \
+	  $(LOAD_TESTS) \
+	  --eval "(ert-run-tests-batch-and-exit \"^whisper-dvr-test-llm-progress-\")"
 
 ## Run only the text replacement tests, in Emacs Lisp and in Python
 test-replacements: test-python

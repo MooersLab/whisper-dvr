@@ -7,7 +7,7 @@
 @c %**end of header
 
 @copying
-This manual is for whisper-dvr (version 0.11.0).
+This manual is for whisper-dvr (version 0.12.0).
 
 Copyright @copyright{} 2024-2026 Blaine Mooers.
 
@@ -352,6 +352,65 @@ working, the result is inserted after it instead of replacing it.
 
 A prefix argument to @code{whisper-dvr} inverts
 @code{whisper-dvr-llm-postprocess} for one run.
+
+@section Watching the progress of the LLM
+@cindex progress bar
+@cindex mode line, progress bar
+@cindex time left, estimate
+
+The LLM step is the long part of a run.  Since version 0.12.0, the
+mode line shows a progress bar while the LLM works.
+
+@example
+LLM / [#####.......] 42% about 1:10 left
+@end example
+
+The bar fills from the left as time passes.  The spinner after
+@samp{LLM} turns once per second, so you can see that the request is
+alive.  The percent and the time left come from an estimate.
+
+The LLM returns its answer all at once and does not report how far
+along it is.  The bar therefore works like the arrival time on a car
+navigation system.  The length of the trip is known, the usual speed
+comes from earlier trips, and the two give the time that is left.
+
+whisper-dvr times every run that succeeds.  It stores the length of
+the transcript and the time in the file named by
+@code{whisper-dvr-llm-progress-history-file}.  The runs are kept apart
+by backend, model, and skill.
+
+@table @asis
+@item No timed run
+The estimate is @code{whisper-dvr-llm-progress-initial-overhead}
+seconds plus @code{whisper-dvr-llm-progress-initial-rate} seconds per
+1000 characters.
+@item One or two timed runs
+The estimate uses the average time per character of those runs.
+@item Three or more timed runs
+A straight line through the runs separates the fixed start-up time
+from the time per character.
+@end table
+
+Expect the first bar to be rough, because it rests on the two starting
+values alone.  The estimate improves with each run.
+
+When a run takes longer than the estimate, the bar stops claiming to
+know the time that is left.  A block moves back and forth, and the text
+shows the time that has passed.
+
+@example
+LLM - [....###.....] 3:40 so far, longer than the estimate of 2:55
+@end example
+
+A second request that runs at the same time is counted after the bar
+as @samp{+1}.  The bar leaves the mode line when the result arrives,
+when the request fails or times out, and when you run
+@kbd{M-x whisper-dvr-llm-cancel}.
+
+The bar is an element of @code{global-mode-string}, which the standard
+mode line displays through @code{mode-line-misc-info}.  A custom mode
+line that omits @code{mode-line-misc-info} will not show the bar.  Set
+@code{whisper-dvr-llm-progress} to @code{nil} to turn the bar off.
 
 @section Keeping earlier transcripts out of the result
 @cindex auto memory, Claude Code
@@ -771,6 +830,39 @@ Path to curl.
 Notice shown in the echo area while the LLM works.  The default reads
 ``Please wait, the LLM is parsing the transcript.  This step can take
 several minutes.''  Set it to @code{nil} to show nothing.
+
+@item whisper-dvr-llm-progress
+@vindex whisper-dvr-llm-progress
+Non-nil shows a progress bar with the estimated time left in the mode
+line while the LLM works.  Default @code{t}.
+
+@item whisper-dvr-llm-progress-bar-width
+@vindex whisper-dvr-llm-progress-bar-width
+Number of characters between the brackets of the bar.  Default 12.
+
+@item whisper-dvr-llm-progress-update-interval
+@vindex whisper-dvr-llm-progress-update-interval
+Seconds between updates of the bar.  Default 1.0.
+
+@item whisper-dvr-llm-progress-initial-overhead
+@vindex whisper-dvr-llm-progress-initial-overhead
+Start-up seconds assumed before any run has been timed.  Default 20.0.
+
+@item whisper-dvr-llm-progress-initial-rate
+@vindex whisper-dvr-llm-progress-initial-rate
+Seconds per 1000 characters assumed before any run has been timed.
+Default 8.0.
+
+@item whisper-dvr-llm-progress-history-length
+@vindex whisper-dvr-llm-progress-history-length
+Number of timed runs kept for each backend, model, and skill.
+Default 12.
+
+@item whisper-dvr-llm-progress-history-file
+@vindex whisper-dvr-llm-progress-history-file
+File that keeps the timed runs between sessions.  The default is
+@file{whisper-dvr-llm-timings.eld} in your Emacs directory.  With
+@code{nil}, the estimates start over in each session.
 
 @item whisper-dvr-llm-after-process-hook
 @vindex whisper-dvr-llm-after-process-hook

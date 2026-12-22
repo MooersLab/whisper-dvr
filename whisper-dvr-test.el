@@ -791,8 +791,19 @@ Also check that AppleDouble files and a space in the path cause no harm."
          (whisper-dvr--llm-jobs nil)
          (whisper-dvr--llm-armed-file nil)
          (whisper-dvr--llm-captured nil)
+         ;; The progress bar is off here, so these tests start no
+         ;; display timer and write no timing file.  The progress
+         ;; tests turn it on again.
+         (whisper-dvr-llm-progress nil)
+         (whisper-dvr-llm-progress-history-file nil)
+         (whisper-dvr--llm-progress-history nil)
+         (whisper-dvr--llm-progress-items nil)
+         (whisper-dvr--llm-progress-timer nil)
+         (global-mode-string nil)
          (inhibit-message t))
      (unwind-protect (progn ,@body)
+       (when whisper-dvr--llm-progress-timer
+         (cancel-timer whisper-dvr--llm-progress-timer))
        (whisper-dvr--llm-disarm))))
 
 (defun whisper-dvr-test--sync-function-backend (transform)
@@ -1440,6 +1451,413 @@ Also check that AppleDouble files and a space in the path cause no harm."
   "Test that blank text is refused before any process starts."
   (whisper-dvr-test--with-llm-defaults
     (should-error (whisper-dvr-llm-process-text "  \n" #'ignore) :type 'user-error)))
+
+;;; ------------------------------------------------------------
+;;; LLM progress bar
+;;; ------------------------------------------------------------
+
+(defmacro whisper-dvr-test--with-llm-progress (&rest body)
+  "Run BODY with the progress bar on and its settings at the defaults."
+  (declare (indent 0) (debug t))
+  `(whisper-dvr-test--with-llm-defaults
+     (let ((whisper-dvr-llm-progress t)
+           (whisper-dvr-llm-progress-bar-width 12)
+           (whisper-dvr-llm-progress-update-interval 1.0)
+           (whisper-dvr-llm-progress-initial-overhead 20.0)
+           (whisper-dvr-llm-progress-initial-rate 8.0)
+           (whisper-dvr-llm-progress-history-length 12))
+       ,@body)))
+
+(defun whisper-dvr-test--progress-item (elapsed estimate)
+  "Return a progress record that began ELAPSED seconds before time 1000.
+ESTIMATE is the number of seconds the run is expected to take."
+  (whisper-dvr--llm-progress-create
+   :start (- 1000.0 elapsed) :chars 1000 :estimate (float estimate) :key "k"))
+
+(ert-deftest whisper-dvr-test-llm-progress-defaults ()
+  "Test that the progress bar is on by default and saves its timings."
+  (should (eq (default-value 'whisper-dvr-llm-progress) t))
+  (should (stringp (default-value 'whisper-dvr-llm-progress-history-file)))
+  (should (facep 'whisper-dvr-llm-progress)))
+
+(ert-deftest whisper-dvr-test-llm-progress-estimate-without-history ()
+  "Test that the first estimate comes from the two initial options."
+  (whisper-dvr-test--with-llm-progress
+    (should (= (whisper-dvr--llm-progress-estimate 1000 nil) 28.0))
+    (should (= (whisper-dvr--llm-progress-estimate 10000 nil) 100.0))))
+
+(ert-deftest whisper-dvr-test-llm-progress-estimate-scales-mean-rate ()
+  "Test that one or two timed runs scale with the transcript length."
+  (whisper-dvr-test--with-llm-progress
+    (should (= (whisper-dvr--llm-progress-estimate 2000 '((1000 . 50.0))) 100.0))
+    (should (= (whisper-dvr--llm-progress-estimate
+                3000 '((1000 . 40.0) (3000 . 80.0)))
+               90.0))))
+
+(ert-deftest whisper-dvr-test-llm-progress-estimate-fits-line ()
+  "Test that three runs separate the start-up time from the rate."
+  (whisper-dvr-test--with-llm-progress
+    ;; These runs lie on seconds = 10 + 0.02 * characters.
+    (let ((runs '((1000 . 30.0) (2000 . 50.0) (3000 . 70.0))))
+      (should (< (abs (- (whisper-dvr--llm-progress-estimate 4000 runs) 90.0))
+                 1e-6))
+      (should (< (abs (- (whisper-dvr--llm-progress-estimate 500 runs) 20.0))
+                 1e-6)))))
+
+(ert-deftest whisper-dvr-test-llm-progress-estimate-rejects-bad-fit ()
+  "Test that a falling line gives way to the mean rate."
+  (whisper-dvr-test--with-llm-progress
+    (let ((runs '((1000 . 70.0) (2000 . 50.0) (3000 . 30.0))))
+      ;; 150 seconds for 6000 characters is 0.025 seconds per character.
+      (should (= (whisper-dvr--llm-progress-estimate 2000 runs) 50.0)))
+    ;; Equal lengths give no slope at all.
+    (should (= (whisper-dvr--llm-progress-estimate
+                2000 '((1000 . 10.0) (1000 . 20.0) (1000 . 30.0)))
+               40.0))))
+
+(ert-deftest whisper-dvr-test-llm-progress-estimate-ignores-damaged-runs ()
+  "Test that malformed history entries do not break the estimate."
+  (whisper-dvr-test--with-llm-progress
+    (should (= (whisper-dvr--llm-progress-estimate
+                2000 '(junk (1000 . 50.0) ("a" . 1) (0 . 5.0) (10 . -1)))
+               100.0))
+    (should (= (whisper-dvr--llm-progress-estimate 1000 'junk) 28.0))))
+
+(ert-deftest whisper-dvr-test-llm-progress-estimate-has-floor ()
+  "Test that an estimate is never below one second."
+  (whisper-dvr-test--with-llm-progress
+    (should (= (whisper-dvr--llm-progress-estimate 10 '((1000 . 1.0))) 1.0))))
+
+(ert-deftest whisper-dvr-test-llm-progress-clock ()
+  "Test the minutes and seconds format."
+  (should (equal (whisper-dvr--llm-progress-clock 0) "0:00"))
+  (should (equal (whisper-dvr--llm-progress-clock 65) "1:05"))
+  (should (equal (whisper-dvr--llm-progress-clock 600.4) "10:00"))
+  (should (equal (whisper-dvr--llm-progress-clock -3) "0:00")))
+
+(ert-deftest whisper-dvr-test-llm-progress-string-empty-when-idle ()
+  "Test that nothing is shown when no request runs."
+  (whisper-dvr-test--with-llm-progress
+    (should (equal (whisper-dvr--llm-progress-string 1000.0) ""))
+    (should (equal (whisper-dvr--llm-progress-mode-line) ""))))
+
+(ert-deftest whisper-dvr-test-llm-progress-string-on-schedule ()
+  "Test the filling bar, the percent, and the time left."
+  (whisper-dvr-test--with-llm-progress
+    (let ((whisper-dvr--llm-progress-items
+           (list (whisper-dvr-test--progress-item 30 120))))
+      (should (equal (whisper-dvr--llm-progress-string 1000.0)
+                     "LLM - [###.........] 25% about 1:30 left")))
+    (let ((whisper-dvr--llm-progress-items
+           (list (whisper-dvr-test--progress-item 0 60))))
+      (should (equal (whisper-dvr--llm-progress-string 1000.0)
+                     "LLM | [............] 0% about 1:00 left")))))
+
+(ert-deftest whisper-dvr-test-llm-progress-string-spinner-turns ()
+  "Test that the spinner changes with each second."
+  (whisper-dvr-test--with-llm-progress
+    (let* ((whisper-dvr--llm-progress-items
+            (list (whisper-dvr-test--progress-item 0 600)))
+           (frames (mapcar (lambda (now)
+                             (aref (whisper-dvr--llm-progress-string now) 4))
+                           '(1000.0 1001.0 1002.0 1003.0 1004.0))))
+      (should (equal frames '(?| ?/ ?- ?\\ ?|))))))
+
+(ert-deftest whisper-dvr-test-llm-progress-string-past-estimate ()
+  "Test that a late run shows the time so far and a moving block."
+  (whisper-dvr-test--with-llm-progress
+    (let ((whisper-dvr--llm-progress-items
+           (list (whisper-dvr-test--progress-item 200 60))))
+      (let ((first (whisper-dvr--llm-progress-string 1000.0))
+            (second (whisper-dvr--llm-progress-string 1001.0)))
+        (should (string-match-p "3:20 so far, longer than the estimate of 1:00"
+                                first))
+        (should-not (string-match-p "left" first))
+        ;; The bar keeps its width while the block moves.
+        (should (string-match "\\[\\([.#]+\\)\\]" first))
+        (should (= (length (match-string 1 first)) 12))
+        (should (= (cl-count ?# (match-string 1 first)) 3))
+        (should-not (equal (progn (string-match "\\[\\([.#]+\\)\\]" first)
+                                  (match-string 1 first))
+                           (progn (string-match "\\[\\([.#]+\\)\\]" second)
+                                  (match-string 1 second))))))))
+
+(ert-deftest whisper-dvr-test-llm-progress-string-block-stays-inside ()
+  "Test that the moving block never leaves the bar at any width."
+  (whisper-dvr-test--with-llm-progress
+    (dolist (width '(1 4 5 12 30))
+      (let ((whisper-dvr-llm-progress-bar-width width)
+            (whisper-dvr--llm-progress-items
+             (list (whisper-dvr-test--progress-item 100 10))))
+        (dotimes (i 70)
+          (let ((text (whisper-dvr--llm-progress-string (+ 1000.0 i))))
+            (should (string-match "\\[\\([.#]+\\)\\]" text))
+            (should (= (length (match-string 1 text)) (max 4 width)))))))))
+
+(ert-deftest whisper-dvr-test-llm-progress-string-counts-other-requests ()
+  "Test that further requests are counted after the bar."
+  (whisper-dvr-test--with-llm-progress
+    (let ((whisper-dvr--llm-progress-items
+           (list (whisper-dvr-test--progress-item 30 120)
+                 (whisper-dvr-test--progress-item 5 120)
+                 (whisper-dvr-test--progress-item 1 120))))
+      (should (string-suffix-p "about 1:30 left +2"
+                               (whisper-dvr--llm-progress-string 1000.0))))))
+
+(ert-deftest whisper-dvr-test-llm-progress-mode-line-doubles-percent ()
+  "Test that the mode line text cannot be read as a format code."
+  (whisper-dvr-test--with-llm-progress
+    (let ((whisper-dvr--llm-progress-items
+           (list (whisper-dvr--llm-progress-create
+                  :start (- (float-time) 30) :chars 1000
+                  :estimate 6000.0 :key "k"))))
+      (let ((text (whisper-dvr--llm-progress-mode-line)))
+        (should (string-match-p "0%% about" text))
+        (should-not (string-match-p "[^%]%[^%]" text))
+        (should (eq (get-text-property 1 'face text) 'whisper-dvr-llm-progress))))))
+
+(ert-deftest whisper-dvr-test-llm-progress-shown-until-result ()
+  "Test that the bar appears with the request and leaves with the result."
+  (whisper-dvr-test--with-llm-progress
+    (let* ((pending nil)
+           (whisper-dvr-llm-backend 'function)
+           (whisper-dvr-llm-function
+            (lambda (_instructions _text callback _errback)
+              (setq pending callback)))
+           (result nil))
+      (whisper-dvr-llm-process-text (make-string 500 ?a)
+                                    (lambda (r) (setq result r)))
+      (should (= (length whisper-dvr--llm-progress-items) 1))
+      (should (member whisper-dvr--llm-progress-mode-line global-mode-string))
+      (should (timerp whisper-dvr--llm-progress-timer))
+      (should (string-match-p "\\`LLM . \\[" (whisper-dvr--llm-progress-string)))
+      ;; 500 characters give 20 + 8 * 0.5 seconds before any timed run.
+      (should (= (whisper-dvr--llm-progress-item-estimate
+                  (car whisper-dvr--llm-progress-items))
+                 24.0))
+      (funcall pending "done")
+      (should (equal result "done"))
+      (should-not whisper-dvr--llm-progress-items)
+      (should-not (member whisper-dvr--llm-progress-mode-line global-mode-string))
+      (should-not whisper-dvr--llm-progress-timer)
+      (should (equal (whisper-dvr--llm-progress-string) "")))))
+
+(ert-deftest whisper-dvr-test-llm-progress-success-is-timed ()
+  "Test that a finished run enters the history under its own key."
+  (whisper-dvr-test--with-llm-progress
+    (let* ((pending nil)
+           (whisper-dvr-llm-backend 'function)
+           (whisper-dvr-llm-function
+            (lambda (_instructions _text callback _errback)
+              (setq pending callback))))
+      (whisper-dvr-llm-process-text (make-string 500 ?a) #'ignore)
+      (funcall pending "done")
+      (let ((cell (assoc "function/default/transcript-parser"
+                         whisper-dvr--llm-progress-history)))
+        (should cell)
+        (should (= (length (cdr cell)) 1))
+        (should (= (car (cadr cell)) 500))
+        (should (numberp (cdr (cadr cell)))))
+      ;; A second call of the same callback must not be timed again.
+      (funcall pending "done")
+      (should (= (length (cdr (assoc "function/default/transcript-parser"
+                                     whisper-dvr--llm-progress-history)))
+                 1)))))
+
+(ert-deftest whisper-dvr-test-llm-progress-next-estimate-uses-history ()
+  "Test that a new request is estimated from the timed runs."
+  (whisper-dvr-test--with-llm-progress
+    (let* ((whisper-dvr-llm-backend 'function)
+           (whisper-dvr-llm-function #'ignore)
+           (whisper-dvr--llm-progress-history
+            (list (cons "function/default/transcript-parser"
+                        (list (cons 1000 50.0))))))
+      (whisper-dvr-llm-process-text (make-string 2000 ?a) #'ignore)
+      (should (= (whisper-dvr--llm-progress-item-estimate
+                  (car whisper-dvr--llm-progress-items))
+                 100.0)))))
+
+(ert-deftest whisper-dvr-test-llm-progress-key-follows-skill-and-model ()
+  "Test that runs of different skills and models are timed apart."
+  (whisper-dvr-test--with-llm-progress
+    (should (equal (whisper-dvr--llm-progress-key)
+                   "claude-code/default/transcript-parser"))
+    (let ((whisper-dvr-llm-backend 'openai-compatible)
+          (whisper-dvr-llm-model "qwen2.5:14b")
+          (whisper-dvr-llm-skill-name "latex-parse-only"))
+      (should (equal (whisper-dvr--llm-progress-key)
+                     "openai-compatible/qwen2.5:14b/latex-parse-only")))))
+
+(ert-deftest whisper-dvr-test-llm-progress-failure-is-not-timed ()
+  "Test that a failed request removes the bar and leaves the history alone."
+  (whisper-dvr-test--with-llm-progress
+    (let* ((fail nil)
+           (whisper-dvr-llm-backend 'function)
+           (whisper-dvr-llm-function
+            (lambda (_instructions _text _callback errback)
+              (setq fail errback)))
+           (errors nil))
+      (whisper-dvr-llm-process-text "raw text" #'ignore
+                                    (lambda (m) (push m errors)))
+      (should (= (length whisper-dvr--llm-progress-items) 1))
+      (funcall fail "boom")
+      (should (equal errors '("boom")))
+      (should-not whisper-dvr--llm-progress-items)
+      (should-not whisper-dvr--llm-progress-timer)
+      (should-not whisper-dvr--llm-progress-history))))
+
+(ert-deftest whisper-dvr-test-llm-progress-cleared-when-start-fails ()
+  "Test that a request that cannot start leaves no bar behind."
+  (whisper-dvr-test--with-llm-progress
+    (let ((whisper-dvr-llm-backend 'function)
+          (whisper-dvr-llm-function nil))
+      (should-error (whisper-dvr-llm-process-text "raw" #'ignore)
+                    :type 'user-error)
+      (should-not whisper-dvr--llm-progress-items)
+      (should-not whisper-dvr--llm-progress-timer)
+      (should-not (member whisper-dvr--llm-progress-mode-line
+                          global-mode-string)))))
+
+(ert-deftest whisper-dvr-test-llm-progress-cleared-by-cancel ()
+  "Test that cancelling a request removes its bar."
+  (skip-unless (executable-find "sh"))
+  (whisper-dvr-test--with-llm-progress
+    (let ((whisper-dvr-llm-backend 'command)
+          (whisper-dvr-llm-command '("sh" "-c" "sleep 10")))
+      (whisper-dvr-llm-process-text "raw" #'ignore #'ignore)
+      (should (= (length whisper-dvr--llm-progress-items) 1))
+      (whisper-dvr-llm-cancel)
+      (should-not whisper-dvr--llm-progress-items)
+      (should-not whisper-dvr--llm-progress-timer)
+      (should-not whisper-dvr--llm-progress-history))))
+
+(ert-deftest whisper-dvr-test-llm-progress-subprocess-run-is-timed ()
+  "Test the bar through a real subprocess from start to result."
+  (skip-unless (executable-find "sh"))
+  (whisper-dvr-test--with-llm-progress
+    (let ((whisper-dvr-llm-backend 'command)
+          (whisper-dvr-llm-model "m")
+          (whisper-dvr-llm-command '("sh" "-c" "cat >/dev/null; echo parsed"))
+          (result nil))
+      (whisper-dvr-llm-process-text "raw" (lambda (r) (setq result r)))
+      (should (= (length whisper-dvr--llm-progress-items) 1))
+      (whisper-dvr-test--wait-for-jobs)
+      (should (equal result "parsed"))
+      (should-not whisper-dvr--llm-progress-items)
+      (should (assoc "command/m/transcript-parser"
+                     whisper-dvr--llm-progress-history)))))
+
+(ert-deftest whisper-dvr-test-llm-progress-two-requests-share-the-timer ()
+  "Test that the bar stays until the last request has finished."
+  (whisper-dvr-test--with-llm-progress
+    (let* ((pending nil)
+           (whisper-dvr-llm-backend 'function)
+           (whisper-dvr-llm-function
+            (lambda (_instructions _text callback _errback)
+              (push callback pending))))
+      (whisper-dvr-llm-process-text "one" #'ignore)
+      (let ((timer whisper-dvr--llm-progress-timer))
+        (whisper-dvr-llm-process-text "two" #'ignore)
+        (should (eq timer whisper-dvr--llm-progress-timer)))
+      (should (= (length whisper-dvr--llm-progress-items) 2))
+      (should (= (cl-count whisper-dvr--llm-progress-mode-line
+                           global-mode-string :test #'equal)
+                 1))
+      (funcall (car pending) "x")
+      (should (= (length whisper-dvr--llm-progress-items) 1))
+      (should (timerp whisper-dvr--llm-progress-timer))
+      (funcall (cadr pending) "y")
+      (should-not whisper-dvr--llm-progress-items)
+      (should-not whisper-dvr--llm-progress-timer))))
+
+(ert-deftest whisper-dvr-test-llm-progress-keeps-other-mode-line-entries ()
+  "Test that the bar leaves the rest of `global-mode-string' alone."
+  (whisper-dvr-test--with-llm-progress
+    (let* ((pending nil)
+           (global-mode-string (list "" 'display-time-string))
+           (whisper-dvr-llm-backend 'function)
+           (whisper-dvr-llm-function
+            (lambda (_instructions _text callback _errback)
+              (setq pending callback))))
+      (whisper-dvr-llm-process-text "raw" #'ignore)
+      (should (equal (butlast global-mode-string)
+                     (list "" 'display-time-string)))
+      (funcall pending "done")
+      (should (equal global-mode-string (list "" 'display-time-string))))))
+
+(ert-deftest whisper-dvr-test-llm-progress-disabled ()
+  "Test that a nil option shows no bar and times no run."
+  (whisper-dvr-test--with-llm-progress
+    (let ((whisper-dvr-llm-progress nil)
+          (whisper-dvr-llm-backend 'function)
+          (whisper-dvr-llm-function #'ignore))
+      (whisper-dvr-llm-process-text "raw" #'ignore)
+      (should-not whisper-dvr--llm-progress-items)
+      (should-not whisper-dvr--llm-progress-timer)
+      (should-not global-mode-string))))
+
+(ert-deftest whisper-dvr-test-llm-progress-history-length-is-capped ()
+  "Test that only the newest runs are kept."
+  (whisper-dvr-test--with-llm-progress
+    (let ((whisper-dvr-llm-progress-history-length 3))
+      (dotimes (i 5)
+        (let ((item (whisper-dvr--llm-progress-create
+                     :start (float-time) :chars (* 100 (1+ i))
+                     :estimate 10.0 :key "k")))
+          (whisper-dvr--llm-progress-record item)))
+      (should (equal (mapcar #'car (cdr (assoc "k" whisper-dvr--llm-progress-history)))
+                     '(500 400 300))))))
+
+(ert-deftest whisper-dvr-test-llm-progress-history-survives-restart ()
+  "Test that the timed runs are written to the file and read back."
+  (whisper-dvr-test--with-llm-progress
+    (let* ((dir (make-temp-file "whisper-dvr-progress-" t))
+           (whisper-dvr-llm-progress-history-file
+            (expand-file-name "sub/timings.eld" dir)))
+      (unwind-protect
+          (progn
+            (whisper-dvr--llm-progress-record
+             (whisper-dvr--llm-progress-create
+              :start (- (float-time) 42) :chars 1234 :estimate 10.0 :key "k"))
+            (should (file-exists-p whisper-dvr-llm-progress-history-file))
+            ;; A new session starts with the history unread.
+            (setq whisper-dvr--llm-progress-history 'unread)
+            (let ((runs (cdr (assoc "k" (whisper-dvr--llm-progress-history)))))
+              (should (= (length runs) 1))
+              (should (= (car (car runs)) 1234))
+              (should (< (abs (- (cdr (car runs)) 42.0)) 1.0))))
+        (delete-directory dir t)))))
+
+(ert-deftest whisper-dvr-test-llm-progress-damaged-history-file ()
+  "Test that an unreadable timing file means an empty history."
+  (whisper-dvr-test--with-llm-progress
+    (let ((whisper-dvr-llm-progress-history-file
+           (make-temp-file "whisper-dvr-progress-" nil ".eld" "((((")))
+      (unwind-protect
+          (progn
+            (setq whisper-dvr--llm-progress-history 'unread)
+            (should-not (whisper-dvr--llm-progress-history))
+            (should (= (whisper-dvr--llm-progress-estimate
+                        1000 (cdr (assoc "k" (whisper-dvr--llm-progress-history))))
+                       28.0)))
+        (delete-file whisper-dvr-llm-progress-history-file)))))
+
+(ert-deftest whisper-dvr-test-llm-progress-tick-drops-lost-requests ()
+  "Test that a request whose callback is lost does not keep the bar."
+  (whisper-dvr-test--with-llm-progress
+    (let* ((whisper-dvr-llm-timeout 30)
+           (whisper-dvr-llm-backend 'function)
+           (whisper-dvr-llm-function #'ignore))
+      (whisper-dvr-llm-process-text "raw" #'ignore)
+      (whisper-dvr--llm-progress-tick)
+      (should (= (length whisper-dvr--llm-progress-items) 1))
+      (setf (whisper-dvr--llm-progress-item-start
+             (car whisper-dvr--llm-progress-items))
+            (- (float-time) 100))
+      (whisper-dvr--llm-progress-tick)
+      (should-not whisper-dvr--llm-progress-items)
+      (should-not whisper-dvr--llm-progress-timer)
+      (should-not whisper-dvr--llm-progress-history))))
 
 ;;; ============================================================
 ;;; Unit Tests: Automatic deletion of processed recordings

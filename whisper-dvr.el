@@ -5,7 +5,7 @@
 ;; URL: https://github.com/MooersLab/whisper-dvr
 ;; Keywords: multimedia, convenience
 ;; Package-Requires: ((emacs "27.1") (whisper "0.1"))
-;; Version: 0.11.0
+;; Version: 0.12.0
 
 ;;; Commentary:
 ;; This package provides functions to list, transcribe, and manage MP3 files
@@ -69,6 +69,12 @@
 ;; the LLM run, so it shows what each later stage changed.  See
 ;; `whisper-dvr-raw-transcript' and the command
 ;; `whisper-dvr-show-raw-transcript'.
+;;
+;; Version 0.12.0 adds a progress bar in the mode line while the LLM
+;; works.  The bar fills as time passes and shows the time that is
+;; left.  The LLM does not report how far along it is, so the time is
+;; an estimate from the length of the transcript and from the runs
+;; that were timed before.  See `whisper-dvr-llm-progress'.
 
 ;;; Code:
 
@@ -615,6 +621,62 @@ The message is shown when the request starts and again a moment later,
 because whisper.el clears the echo area when it finishes inserting the
 raw transcript.  Set this option to nil to show no message."
   :type '(choice (const :tag "No message" nil) string)
+  :group 'whisper-dvr-llm)
+
+(defcustom whisper-dvr-llm-progress t
+  "If non-nil, show a progress bar in the mode line while the LLM works.
+The bar fills as time passes, and the text beside it gives the percent
+done and the time that is left.  A spinner turns once per update, so
+you can see that the request is still alive.
+
+The LLM does not report how far along it is.  The time is therefore an
+estimate made from the length of the transcript and from the earlier
+runs with the same backend, model, and skill.  When a run takes longer
+than the estimate, the bar switches to a block that moves back and
+forth, and the text shows the time that has passed.
+
+The bar is part of `global-mode-string', which the standard mode line
+shows through `mode-line-misc-info'."
+  :type 'boolean
+  :group 'whisper-dvr-llm)
+
+(defcustom whisper-dvr-llm-progress-bar-width 12
+  "Number of characters between the brackets of the progress bar."
+  :type 'integer
+  :group 'whisper-dvr-llm)
+
+(defcustom whisper-dvr-llm-progress-update-interval 1.0
+  "Seconds between updates of the progress bar."
+  :type 'number
+  :group 'whisper-dvr-llm)
+
+(defcustom whisper-dvr-llm-progress-initial-overhead 20.0
+  "Seconds assumed for starting the LLM before any run has been timed.
+This value and `whisper-dvr-llm-progress-initial-rate' give the first
+estimate for a backend.  Timed runs replace them afterwards."
+  :type 'number
+  :group 'whisper-dvr-llm)
+
+(defcustom whisper-dvr-llm-progress-initial-rate 8.0
+  "Seconds assumed per 1000 characters before any run has been timed."
+  :type 'number
+  :group 'whisper-dvr-llm)
+
+(defcustom whisper-dvr-llm-progress-history-length 12
+  "Number of timed runs kept for each backend, model, and skill."
+  :type 'integer
+  :group 'whisper-dvr-llm)
+
+(defcustom whisper-dvr-llm-progress-history-file
+  (locate-user-emacs-file "whisper-dvr-llm-timings.eld")
+  "File that keeps the timed runs between Emacs sessions, or nil.
+With nil, the estimates start over in each session."
+  :type '(choice (const :tag "Do not save" nil) file)
+  :group 'whisper-dvr-llm)
+
+(defface whisper-dvr-llm-progress
+  '((t :inherit mode-line-emphasis))
+  "Face of the LLM progress bar in the mode line."
   :group 'whisper-dvr-llm)
 
 (defcustom whisper-dvr-llm-after-process-hook nil
@@ -2984,15 +3046,266 @@ message.  SPEC is a plist from `whisper-dvr--llm-request-spec'."
       (process-send-eof proc)
       job)))
 
+;;;; Progress bar
+;;
+;; The LLM answers all at once, so there is no true progress to read.
+;; The bar works like the arrival time on a car navigation system.
+;; The trip length is known, the usual speed comes from earlier trips,
+;; and the two give the time that is left.  Each finished run is timed
+;; and improves the next estimate.
+
+(cl-defstruct (whisper-dvr--llm-progress
+               (:constructor whisper-dvr--llm-progress-create)
+               (:conc-name whisper-dvr--llm-progress-item-)
+               (:copier nil))
+  "Timing of one LLM request that the mode line shows."
+  start chars estimate key)
+
+(defvar whisper-dvr--llm-progress-items nil
+  "List of `whisper-dvr--llm-progress' records, oldest first.")
+
+(defvar whisper-dvr--llm-progress-timer nil
+  "Timer that redraws the progress bar, or nil.")
+
+(defvar whisper-dvr--llm-progress-history 'unread
+  "Alist of (KEY . RUNS) with the timed runs, or the symbol `unread'.
+KEY names the backend, model, and skill.  RUNS is a list of
+\=(CHARACTERS . SECONDS) conses with the newest run first.  The value
+`unread' means `whisper-dvr-llm-progress-history-file' has not been
+read yet.")
+
+(defconst whisper-dvr--llm-progress-mode-line
+  '(:eval (whisper-dvr--llm-progress-mode-line))
+  "Element added to `global-mode-string' while the LLM works.")
+
+(defun whisper-dvr--llm-progress-key ()
+  "Return the string that names the current backend, model, and skill."
+  (format "%s/%s/%s" whisper-dvr-llm-backend
+          (or (whisper-dvr--llm-model) "default")
+          whisper-dvr-llm-skill-name))
+
+(defun whisper-dvr--llm-progress-valid-runs (entries)
+  "Return the well-formed timings in the list ENTRIES."
+  (and (listp entries)
+       (cl-remove-if-not (lambda (run)
+                           (and (consp run)
+                                (numberp (car run)) (> (car run) 0)
+                                (numberp (cdr run)) (>= (cdr run) 0)))
+                         entries)))
+
+(defun whisper-dvr--llm-progress-history ()
+  "Return the alist of run timings, reading the history file once."
+  (when (eq whisper-dvr--llm-progress-history 'unread)
+    (setq whisper-dvr--llm-progress-history
+          (let ((file whisper-dvr-llm-progress-history-file))
+            (and file
+                 (file-readable-p file)
+                 (ignore-errors
+                   (with-temp-buffer
+                     (insert-file-contents file)
+                     (let ((data (read (current-buffer))))
+                       (and (listp data)
+                            (cl-remove-if-not
+                             (lambda (cell)
+                               (and (consp cell) (stringp (car cell))))
+                             data)))))))))
+  whisper-dvr--llm-progress-history)
+
+(defun whisper-dvr--llm-progress-save-history ()
+  "Write the run timings to `whisper-dvr-llm-progress-history-file'."
+  (when whisper-dvr-llm-progress-history-file
+    (ignore-errors
+      (let ((file (expand-file-name whisper-dvr-llm-progress-history-file))
+            (print-length nil)
+            (print-level nil))
+        (make-directory (file-name-directory file) t)
+        (with-temp-file file
+          (insert ";; Timed LLM runs of whisper-dvr, (KEY (CHARACTERS . SECONDS) ...).\n")
+          (prin1 whisper-dvr--llm-progress-history (current-buffer))
+          (insert "\n"))))))
+
+(defun whisper-dvr--llm-progress-estimate (chars runs)
+  "Return the seconds expected for a transcript of CHARS characters.
+RUNS is a list of (CHARACTERS . SECONDS) conses from earlier runs.
+With three or more runs, a straight line is fitted through them, so the
+fixed start-up time and the time per character are told apart.  With
+fewer runs, or when the line makes no sense, the mean time per
+character is used.  Without any run, the two initial options are used."
+  (let* ((runs (whisper-dvr--llm-progress-valid-runs runs))
+         (n (length runs))
+         (sum-x (float (apply #'+ (mapcar #'car runs))))
+         (sum-y (float (apply #'+ (mapcar #'cdr runs))))
+         (fit nil))
+    (when (>= n 3)
+      (let* ((mean-x (/ sum-x n))
+             (mean-y (/ sum-y n))
+             (sxx (apply #'+ (mapcar (lambda (run)
+                                       (expt (- (car run) mean-x) 2))
+                                     runs)))
+             (sxy (apply #'+ (mapcar (lambda (run)
+                                       (* (- (car run) mean-x)
+                                          (- (cdr run) mean-y)))
+                                     runs))))
+        (when (> sxx 0)
+          (let* ((slope (/ sxy sxx))
+                 (intercept (- mean-y (* slope mean-x))))
+            (when (and (> slope 0) (>= intercept 0))
+              (setq fit (+ intercept (* slope chars))))))))
+    (max 1.0
+         (cond (fit)
+               ((> n 0) (* chars (/ sum-y sum-x)))
+               (t (+ whisper-dvr-llm-progress-initial-overhead
+                     (* whisper-dvr-llm-progress-initial-rate
+                        (/ chars 1000.0))))))))
+
+(defun whisper-dvr--llm-progress-record (item)
+  "Add the finished run ITEM to the history and save the history."
+  (let* ((key (whisper-dvr--llm-progress-item-key item))
+         (seconds (/ (round (* 10 (- (float-time)
+                                     (whisper-dvr--llm-progress-item-start item))))
+                     10.0))
+         (history (whisper-dvr--llm-progress-history))
+         (cell (assoc key history))
+         (runs (cons (cons (whisper-dvr--llm-progress-item-chars item) seconds)
+                     (cdr cell)))
+         (extra (- (length runs)
+                   (max 1 whisper-dvr-llm-progress-history-length))))
+    (when (> extra 0)
+      (setq runs (butlast runs extra)))
+    (if cell
+        (setcdr cell runs)
+      (setq whisper-dvr--llm-progress-history
+            (cons (cons key runs) history)))
+    (whisper-dvr--llm-progress-save-history)))
+
+(defun whisper-dvr--llm-progress-start (text)
+  "Begin to show progress for a request that sends TEXT to the LLM.
+Return the progress record, or nil when `whisper-dvr-llm-progress' is
+nil."
+  (when whisper-dvr-llm-progress
+    (let* ((key (whisper-dvr--llm-progress-key))
+           (chars (max 1 (length text)))
+           (item (whisper-dvr--llm-progress-create
+                  :start (float-time)
+                  :chars chars
+                  :key key
+                  :estimate (whisper-dvr--llm-progress-estimate
+                             chars
+                             (cdr (assoc key (whisper-dvr--llm-progress-history)))))))
+      (setq whisper-dvr--llm-progress-items
+            (append whisper-dvr--llm-progress-items (list item)))
+      (unless (member whisper-dvr--llm-progress-mode-line global-mode-string)
+        (setq global-mode-string
+              (append (or global-mode-string '(""))
+                      (list whisper-dvr--llm-progress-mode-line))))
+      (unless whisper-dvr--llm-progress-timer
+        (let ((interval (max 0.2 whisper-dvr-llm-progress-update-interval)))
+          (setq whisper-dvr--llm-progress-timer
+                (run-with-timer interval interval
+                                #'whisper-dvr--llm-progress-tick))))
+      (force-mode-line-update t)
+      item)))
+
+(defun whisper-dvr--llm-progress-stop (item &optional success)
+  "Stop showing progress for ITEM.
+With SUCCESS non-nil, the run is timed and added to the history, which
+improves the next estimate.  ITEM may be nil."
+  (when item
+    (when (memq item whisper-dvr--llm-progress-items)
+      (setq whisper-dvr--llm-progress-items
+            (delq item whisper-dvr--llm-progress-items))
+      (when success
+        (whisper-dvr--llm-progress-record item)))
+    (unless whisper-dvr--llm-progress-items
+      (when whisper-dvr--llm-progress-timer
+        (cancel-timer whisper-dvr--llm-progress-timer)
+        (setq whisper-dvr--llm-progress-timer nil))
+      (setq global-mode-string
+            (delete whisper-dvr--llm-progress-mode-line global-mode-string)))
+    (force-mode-line-update t)))
+
+(defun whisper-dvr--llm-progress-tick ()
+  "Redraw the progress bar and drop requests that never reported back.
+A `function' backend that loses its callback would otherwise leave the
+bar in the mode line for the rest of the session."
+  (let ((limit (+ whisper-dvr-llm-timeout 30))
+        (now (float-time)))
+    (dolist (item (copy-sequence whisper-dvr--llm-progress-items))
+      (when (> (- now (whisper-dvr--llm-progress-item-start item)) limit)
+        (whisper-dvr--llm-progress-stop item))))
+  (force-mode-line-update t))
+
+(defun whisper-dvr--llm-progress-clock (seconds)
+  "Return SECONDS as a string of minutes and seconds, such as 1:05."
+  (let ((seconds (max 0 (round seconds))))
+    (format "%d:%02d" (/ seconds 60) (% seconds 60))))
+
+(defun whisper-dvr--llm-progress-string (&optional now)
+  "Return the progress text for the oldest running request.
+NOW is the current time in seconds and defaults to `float-time'.  The
+result is the empty string when no request is running."
+  (let ((item (car whisper-dvr--llm-progress-items)))
+    (if (not item)
+        ""
+      (let* ((elapsed (max 0.0 (- (or now (float-time))
+                                  (whisper-dvr--llm-progress-item-start item))))
+             (estimate (whisper-dvr--llm-progress-item-estimate item))
+             (width (max 4 whisper-dvr-llm-progress-bar-width))
+             (spinner (aref "|/-\\" (% (floor elapsed) 4)))
+             (others (length (cdr whisper-dvr--llm-progress-items)))
+             (more (if (> others 0) (format " +%d" others) "")))
+        (if (< elapsed estimate)
+            ;; On schedule: a bar that fills from the left.
+            (let* ((fraction (/ elapsed estimate))
+                   (filled (min width (floor (* fraction width)))))
+              (format "LLM %c [%s%s] %d%% about %s left%s"
+                      spinner
+                      (make-string filled ?#)
+                      (make-string (- width filled) ?.)
+                      (floor (* 100 fraction))
+                      (whisper-dvr--llm-progress-clock
+                       (ceiling (- estimate elapsed)))
+                      more))
+          ;; Past the estimate: the time left is unknown, so a block
+          ;; moves back and forth to show that the LLM is still busy.
+          (let* ((block (min 3 (1- width)))
+                 (span (- width block))
+                 (step (% (floor elapsed) (* 2 span)))
+                 (pos (if (<= step span) step (- (* 2 span) step))))
+            (format "LLM %c [%s%s%s] %s so far, longer than the estimate of %s%s"
+                    spinner
+                    (make-string pos ?.)
+                    (make-string block ?#)
+                    (make-string (- width block pos) ?.)
+                    (whisper-dvr--llm-progress-clock (floor elapsed))
+                    (whisper-dvr--llm-progress-clock estimate)
+                    more)))))))
+
+(defun whisper-dvr--llm-progress-mode-line ()
+  "Return the progress text prepared for the mode line.
+A percent sign is doubled, because the mode line reads a single one as
+the start of a format code."
+  (let ((text (whisper-dvr--llm-progress-string)))
+    (if (string-empty-p text)
+        ""
+      (propertize
+       (concat " " (replace-regexp-in-string "%" "%%" text t t) " ")
+       'face 'whisper-dvr-llm-progress
+       'help-echo "whisper-dvr: the LLM is working.  M-x whisper-dvr-llm-cancel stops it."))))
+
 (defun whisper-dvr-llm-process-text (text callback &optional errback)
   "Send TEXT to the configured LLM backend in the background.
 CALLBACK is called with the processed text.  ERRBACK, when given, is
 called with an error message, otherwise the error is shown with
 `message'.  The return value is the job record, or nil for the
-`function' backend."
+`function' backend.
+
+While the request runs, the mode line shows a progress bar when
+`whisper-dvr-llm-progress' is non-nil."
   (when (string-blank-p text)
     (user-error "There is no transcript text to process"))
   (let* ((finished nil)
+         (progress (whisper-dvr--llm-progress-start text))
          (user-callback callback)
          (user-errback (or errback
                            (lambda (msg)
@@ -3000,9 +3313,11 @@ called with an error message, otherwise the error is shown with
                                       msg))))
          (callback (lambda (result)
                      (setq finished t)
+                     (whisper-dvr--llm-progress-stop progress t)
                      (funcall user-callback result)))
          (errback (lambda (msg)
                     (setq finished t)
+                    (whisper-dvr--llm-progress-stop progress)
                     (funcall user-errback msg))))
     (whisper-dvr--llm-show-wait-message)
     ;; whisper.el calls (message nil) right after its insert hook runs,
@@ -3011,18 +3326,23 @@ called with an error message, otherwise the error is shown with
       (run-at-time 0.5 nil (lambda ()
                              (unless finished
                                (whisper-dvr--llm-show-wait-message)))))
-    (if (eq whisper-dvr-llm-backend 'function)
-        (progn
-          (unless (functionp whisper-dvr-llm-function)
-            (user-error "`whisper-dvr-llm-function' is not a function"))
-          (funcall whisper-dvr-llm-function
-                   (whisper-dvr--llm-instructions) text
-                   (lambda (result)
-                     (funcall callback (whisper-dvr--llm-clean-response result)))
-                   errback)
-          nil)
-      (whisper-dvr--llm-start-process
-       (whisper-dvr--llm-request-spec text) callback errback))))
+    (condition-case err
+        (if (eq whisper-dvr-llm-backend 'function)
+            (progn
+              (unless (functionp whisper-dvr-llm-function)
+                (user-error "`whisper-dvr-llm-function' is not a function"))
+              (funcall whisper-dvr-llm-function
+                       (whisper-dvr--llm-instructions) text
+                       (lambda (result)
+                         (funcall callback (whisper-dvr--llm-clean-response result)))
+                       errback)
+              nil)
+          (whisper-dvr--llm-start-process
+           (whisper-dvr--llm-request-spec text) callback errback))
+      ;; A request that could not start must not leave its bar behind.
+      (error
+       (whisper-dvr--llm-progress-stop progress)
+       (signal (car err) (cdr err))))))
 
 ;;;; Delivering the result
 
